@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Receiver Cascade Tasarım Aracı</title>
+<meta name="claude:search" content="6-18 GHz alıcı zinciri için blok şemalı cascade tasarım aracı. Bloklar uç uca bağlı görünür, tıklayınca ayrıntıları açılır. Kazanç, NF, IIP3/IIP2, hassasiyet, SFDR, harmonik ve iki tonlu intermodülasyon (IM3/IM2) hayalet seviyeleri ile mikser spur tablosunu hesaplar. Ortak giriş, DR kolu ve jammer kolu ayrı zincirlerdir.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --bg:#f6f7f9;--card:#fff;--ink:#1b2430;--mute:#5d6b7c;--line:#dde2e9;--accent:#1d5fd1;
+  --good:#1a7f4b;--bad:#c4342b;--warn:#b26a00;--soft:#eef2f8;
+  --t-loss:#eceff3;--t-filter:#e4efe6;--t-manifold:#e1ecf8;--t-atten:#f3ecdc;--t-limiter:#eee4f6;--t-amp:#fbe9e3;--t-mixer:#fff1c9;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#10151c;--card:#171e28;--ink:#e6ebf2;--mute:#93a1b3;--line:#2a3442;--accent:#6aa3ff;
+  --good:#4cc38a;--bad:#ff7d73;--warn:#f0b04a;--soft:#1d2633;
+  --t-loss:#232c39;--t-filter:#1f3326;--t-manifold:#1d2e44;--t-atten:#3a3220;--t-limiter:#33264a;--t-amp:#43271f;--t-mixer:#473b14;}
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:12px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{margin:0;font-size:18px}
+header p{margin:2px 0 0;color:var(--mute);font-size:12.5px}
+.top{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--mute)}
+label.f.chk{flex-direction:row;align-items:center;gap:6px;padding-top:16px}
+input[type=number],input[type=text],select{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+input[type=number]{font-variant-numeric:tabular-nums}
+.wrap{padding:14px 20px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.panel h3{margin:0 0 8px;font-size:13.5px}
+.diag{overflow-x:auto}
+.diag svg{display:block}
+.bx{cursor:pointer}
+.bx rect.b{stroke:var(--line);stroke-width:1.2}
+.bx:hover rect.b{stroke:var(--accent)}
+.bx.sel rect.b{stroke:var(--accent);stroke-width:3}
+.bx.off rect.b{stroke-dasharray:5 4}
+.bx.cmp rect.b{stroke:var(--bad);stroke-width:2.5}
+.bx text.n{font-weight:700;fill:var(--ink)}
+.bx text.t{fill:var(--mute)}
+.pl{cursor:pointer}
+.pl circle{fill:var(--card);stroke:var(--line)}
+.pl:hover circle{stroke:var(--accent)}
+.pl text{fill:var(--mute);font-size:13px;font-weight:700}
+svg text{font:11px system-ui,sans-serif;fill:var(--mute)}
+svg text.lvl{font-size:10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:12px}
+.seg button{border:0;border-radius:0;padding:6px 14px}
+.seg button.on{background:var(--accent);color:#fff}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h3{margin:0 0 8px;font-size:13px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:12.5px}
+.kv span:nth-child(odd){color:var(--mute)}
+.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11.5px;font-weight:700;margin-right:4px}
+.badge.good{background:rgba(26,127,75,.14);color:var(--good)}
+.badge.bad{background:rgba(196,52,43,.14);color:var(--bad)}
+.badge.warn{background:rgba(178,106,0,.15);color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+th,td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:600;font-size:11px}
+.scroll{overflow-x:auto}
+.note{color:var(--mute);font-size:12px;margin:6px 0 0}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-top:6px}
+.legend i{display:inline-block;width:18px;height:3px;margin-right:5px;vertical-align:middle}
+.flag{color:var(--bad);font-weight:700}
+.ok{color:var(--good);font-weight:700}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:3px 8px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+.ico{padding:2px 7px}
+/* çekmece */
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--card);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.18);transform:translateX(105%);transition:transform .18s;overflow-y:auto;z-index:20;padding:14px}
+#drawer.open{transform:none}
+#drawer h2{margin:0;font-size:15px}
+.dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px}
+.grid label{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--mute)}
+.arms{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.arms label{flex-direction:row;align-items:center;gap:3px;font-size:11px;padding:2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.sp input{width:54px;padding:2px 4px}
+#pop{position:absolute;z-index:30;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:4px;max-height:280px;overflow-y:auto;display:none;min-width:210px}
+#pop button{display:block;width:100%;text-align:left;border:0;border-radius:4px}
+#pop button:hover{background:var(--soft)}
+hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+.sigpanel{margin:0 16px 12px}
+.sigrows{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.sigrow{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.sigrow label{display:flex;flex-direction:column;font-size:12px;gap:2px}
+.sigrow label.chk{flex-direction:row;align-items:center;gap:6px;font-weight:700;padding-bottom:6px}
+.sigrow input[type=number]{width:96px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Receiver Cascade Tasarım Aracı (<span id="bandtxt">6–18</span> GHz)</h1>
+  <p>Ortak giriş → DR kolu / Jammer kolu. Bloğa tıkla: parametreler ve ayrıntılar açılır. Araya "+" ile blok ekle.</p>
+</header>
+<div class="top" id="top"></div>
+<div class="panel sigpanel" id="sigs"></div>
+
+<div class="wrap">
+  <div class="panel"><h3>Blok şema <span class="note" id="lvlnote" style="font-weight:400"></span></h3>
+    <div class="seg" id="jseg"></div>
+    <div class="diag" id="diag"></div>
+  </div>
+  <div class="seg" id="seg"></div>
+  <div class="cards" id="cards"></div>
+  <div class="panel" id="adcpanel"></div>
+  <div class="panel" id="looppanel"></div>
+  <div class="panel" id="gainstep"></div>
+  <div class="panel"><h3>Hayalet / ürün seviyesi ve giriş gücü</h3><div id="chart"></div>
+    <div class="legend">
+      <span><i style="background:#d9534a"></i>2. harmonik</span>
+      <span><i style="background:#e0932b"></i>3. harmonik</span>
+      <span><i style="background:#2a9d8f"></i>IM3 (en kötü)</span>
+      <span><i style="background:#7b61c9"></i>IM2 (fᵢ+f₂)</span>
+      <span><i style="background:var(--ink)"></i>MDS (etkin)</span>
+      <span><i style="background:var(--accent)"></i>seçili giriş gücü</span>
+    </div>
+    <p class="note" id="chartnote"></p>
+  </div>
+  <div class="panel"><h3>Ürünler (harmonik, IM) — <span class="tblname"></span></h3><div class="scroll" id="prodtbl"></div>
+    <p class="note">Seviyeler antene indirgenmiştir: ürünün zincir çıkışındaki gücü, o frekanstaki toplam kazançla geriye taşınır. "Bant içi" ürün, DR'ın anlık bandına düşenlerdir.</p></div>
+  <div class="panel" id="spurpanel"></div>
+  <div class="panel"><h3>Blok blok döküm (<span class="tblname"></span>)</h3><div class="scroll" id="table"></div>
+    <p class="note">Marj = P1dB − çıkış seviyesi (negatifse sıkışma). Çok tonlu durumda iki sinyalin gücü toplanır.</p></div>
+</div>
+
+<aside id="drawer"><div class="dh"><h2 id="dtitle"></h2><button id="dclose">Kapat ✕</button></div>
+  <div id="dform"></div><div id="dinfo"></div></aside>
+<div id="pop"></div>
+
+<script>
+/* ================= veri ================= */
+const BANDS=[[6,18],[18,26.5],[26.5,40]];let BLO=6,BHI=18;
+let ARMS=[];
+function setArms(w){ARMS=[];for(let a=BLO;a<BHI-1e-9;a+=w)ARMS.push([+a.toFixed(3),+Math.min(a+w,BHI).toFixed(3)])}
+function bandTicks(){const sp=BHI-BLO,st=sp>10?2:1,t=[];for(let f=Math.ceil(BLO/st)*st;f<=BHI+1e-9;f+=st)t.push(f);return t}
+setArms(1);
+let tuneF=null;
+const SPUR0=[[35,0,60,45,65,55],[70,58,70,62,78,72],[85,72,85,68,88,82],[90,88,92,85,92,88],[95,92,95,90,95,92]];
+const PRESETS={
+  'Anten kablosu / pasif kayıp':{type:'loss',il:1.0,iip3:50,iip2:80},
+  'Switch':{type:'loss',il:1.5,iip3:40,iip2:70},
+  'Bölücü':{type:'loss',il:3.5,iip3:50,iip2:80},
+  'Kuplör 6 dB: ana hat (DR)':{type:'loss',il:2.0,iip3:50,iip2:80},
+  'Kuplör 6 dB: yan kol (jammer)':{type:'loss',il:6.7,iip3:50,iip2:80},
+  'Kuplör 10 dB: ana hat':{type:'loss',il:1.0,iip3:50,iip2:80},
+  'Kuplör çıkışı: ana kol (DR)':{type:'cplout',port:'thru',iip3:50,iip2:80},
+  'Kuplör çıkışı: bağlı kol (jammer)':{type:'cplout',port:'cpl',iip3:50,iip2:80},
+  'Kuplör 10 dB: yan kol':{type:'loss',il:10.8,iip3:50,iip2:80},
+  'Band geçiren filtre':{type:'filter',il:1.0,f1:14,f2:16,rej:50,iip3:50,iip2:80},
+  'YIG band geçiren':{type:'filter',il:3.0,f1:14.5,f2:15.5,rej:60,iip3:20,iip2:50},
+  'IF filtresi':{type:'filter',il:2.0,f1:1.5,f2:2.5,rej:50,iip3:50,iip2:80},
+  'Filter bank (ayarlanabilir kol genişliği)':{type:'manifold',il:2.0,rej:40,auto:true,iip3:35,iip2:65},
+  'Dijital kanalizör (FFT)':{type:'fft',N:512,win:'hann',iip3:99,iip2:99},
+  'ADC':{type:'adc',fs:3,n:12,snr:58,jit:80,pfs:2,hd:70,fixed:75},
+  'DRFM çekirdeği (ADC→bellek→DAC)':{type:'drfm',fs:3,n:12,snr:58,jit:80,pfs:2,hd:70,fixed:75,mode:'max',gain:30,dac:8,lat:50},
+  'Noise oscillator (NO)':{type:'src',pout:0,bn:2000,iip3:60,iip2:90},
+  'Adım attenuator (gain testi)':{type:'atten',il:1.0,att:2,on:false,iip3:35,iip2:65},
+  'Banda özel attenuator (6 kol)':{type:'bandatt',il:0.5,att:[0,0,0,0,0,0],iip3:40,iip2:70},
+  'Limiter (PIN)':{type:'limiter',il:0.8,leak:12,iip3:30,iip2:50},
+  'LNA (geniş bant)':{type:'amp',g:20,nf:3.5,p1:10,iip3:0,iip2:10},
+  'Amplifikatör':{type:'amp',g:25,nf:6,p1:15,iip3:0,iip2:20},
+  'IF amplifikatörü':{type:'amp',g:25,nf:4,p1:27,iip3:27,iip2:45},
+  'Mikser (ayarlı LO)':{type:'mixer',g:-7,nf:7.5,p1:10,iip3:15,iip2:35,lop:13,lo:{follow:true,side:'low',ifc:2,val:13,rangeAuto:true,min:4,max:16,pw:13},spur:SPUR0},
+  'Kanal amplifikatörü (sabit kazanç)':{type:'amp',g:14,nf:6,p1:20,iip3:15,iip2:35},
+  'Sürücü amplifikatör':{type:'amp',g:15,nf:6,p1:30,iip3:25,iip2:45},
+  'MPM (SSPA + TWT)':{type:'amp',g:30,nf:25,p1:50,iip3:28,iip2:50},
+  'MPM çıkışı + kablo + TX anteni':{type:'loss',il:3.0,iip3:60,iip2:90}
+};
+const ANT=['A1 ön sol','A2 ön sağ','A3 arka'];
+const WINS={rect:['Dikdörtgen',1.0],hann:['Hann',1.5],hamming:['Hamming',1.36],bh:['Blackman-Harris',2.0],flat:['Flat-top',3.77]};
+const NFFT=[64,128,256,512,1024,2048,4096,8192,16384];
+const TYPELABEL={fft:'dijital',cplout:'kuplör çıkışı',drfm:'DRFM',src:'kaynak',adc:'ADC',loss:'pasif',bandatt:'banda özel att.',filter:'filtre',manifold:'filter bank',atten:'attenuator',limiter:'limiter',amp:'aktif',mixer:'mikser'};
+let uidc=1;
+function adcSync(b){b.iip3=(b.pfs-1)+b.hd/2;b.iip2=(b.pfs-1)+b.hd;b.p1=b.pfs}
+function adcNF(b,fin,B){
+  const Bz=B*1e6,sj=-20*Math.log10(2*Math.PI*fin*1e9*b.jit*1e-15);
+  const st=-10*Math.log10(Math.pow(10,-b.snr/10)+Math.pow(10,-sj/10));
+  const nB=b.pfs-st-10*Math.log10(b.fs*1e9/2/Bz),kTB=-174+10*Math.log10(Bz);
+  return 10*Math.log10(1+Math.pow(10,(nB-kTB)/10));
+}
+function cplLoss(port){
+  const c=S.cpl.c,ex=S.cpl.exc,eff=S.cpl.swap?(port==='thru'?'cpl':'thru'):port;
+  return eff==='cpl'?c+ex:-10*Math.log10(1-Math.pow(10,-c/10))+ex;
+}
+function blkDefaults(b){
+  if(b.type==='amp'&&b.riso===undefined)b.riso=20;
+  if(b.type==='mixer'){if(b.lkRF===undefined)b.lkRF=25;if(b.lkIF===undefined)b.lkIF=20}
+}
+/* LO sürücüsü düşükse mikser performansı */
+function loPen(b){return Math.max(0,(b.lop===undefined?13:b.lop)-b.lo.pw)}
+function mixEff(b){
+  if(b.type!=='mixer'||!b.en)return b;
+  const pen=loPen(b);if(pen<=0)return b;
+  return Object.assign({},b,{g:b.g-0.5*pen,nf:b.nf+0.5*pen,p1:b.p1-pen,iip3:b.iip3-pen,iip2:b.iip2-pen,
+    spur:b.spur.map((row,mi)=>row.map((v,n)=>(mi===0&&n===1)?v:v-pen))});
+}
+function mk(name,extra){
+  const b=Object.assign({id:uidc++,name:name,pk:name,en:true},JSON.parse(JSON.stringify(PRESETS[name])),extra||{});
+  if(b.type==='manifold')b.arms=ARMS.map(()=>1);
+  if(b.type==='bandatt')b.att=ARMS.map(()=>0);
+  if(b.type==='adc'||b.type==='drfm')adcSync(b);
+  blkDefaults(b);
+  return b;
+}
+function jamTemplate(mode){
+  const k=mk('Kuplör çıkışı: bağlı kol (jammer)',{name:'Kuplör (jammer)'}),m=mk('Filter bank (ayarlanabilir kol genişliği)',{name:'Filter bank (jammer)'}),l=mk('LNA (geniş bant)',{name:'LNA (jammer)'});
+  const drv=mk('Sürücü amplifikatör',{name:'Sürücü'}),mpm=mk('MPM (SSPA + TWT)',{name:'MPM'}),tx=mk('MPM çıkışı + kablo + TX anteni',{name:'TX çıkışı'});
+  if(mode==='drfm')return[k,m,l,mk('Mikser (ayarlı LO)',{name:'Mikser (aşağı)'}),mk('IF filtresi',{name:'IF filtresi (mikser çıkışı)',f1:1,f2:3,il:1.5,rej:40}),mk('IF amplifikatörü'),mk('IF filtresi',{name:'Anti-alias filtresi'}),mk('DRFM çekirdeği (ADC→bellek→DAC)'),drv,mpm,tx];
+  if(mode==='no')return[mk('Noise oscillator (NO)'),mk('Switch',{name:'Mod anahtarı'}),drv,mpm,tx];
+  return[k,m,l,mk('Banda özel attenuator (6 kol)',{name:'Banda att.'}),mk('Kanal amplifikatörü (sabit kazanç)',{name:'Kanal amp.'}),drv,mpm,tx];
+}
+function defaults(){return{
+  P:{f0:15,gtx:6,grx:6,B:10,snr:10,bwi:1,armW:1,view:'dr',jsrc:'rep'},
+  sigs:[{id:1,f:15,p:-70,en:true}],
+  jstore:{rep:null,drfm:null,no:null},
+  sel:null,
+  common:[mk('Anten kablosu / pasif kayıp',{name:'Anten kablosu'}),mk('Limiter (PIN)')],
+  dr:[mk('Kuplör çıkışı: ana kol (DR)',{name:'Kuplör (DR)'}),mk('Adım attenuator (gain testi)',{name:'Gain-step att.'}),mk('Filter bank (ayarlanabilir kol genişliği)',{name:'Filter bank (DR)'}),mk('LNA (geniş bant)',{name:'LNA (DR)'}),mk('Mikser (ayarlı LO)'),mk('IF filtresi',{name:'IF filtresi (mikser çıkışı)',f1:1,f2:3,il:1.5,rej:40}),mk('IF amplifikatörü'),mk('IF filtresi',{name:'Anti-alias filtresi'}),mk('ADC'),mk('Dijital kanalizör (FFT)',{name:'FFT kanalizör (FPGA)'})],
+  ver:5,snap:null,cpl:{c:6,exc:0.7,swap:false},
+  jam:jamTemplate('rep'),
+  iso:{m:[[80,85,90],[85,80,90],[90,90,85]],off:ARMS.map(()=>0),rx:0,tx:0,drift:3,ripple:2,req:10,pr:-50,gate:0}
+}}
+let S=defaults();
+
+/* ================= fizik ================= */
+const lin=db=>Math.pow(10,db/10),dbl=x=>10*Math.log10(x);
+function loOf(b,P){const L=b.lo;return L.follow?(L.side==='high'?P.f0+L.ifc:P.f0-L.ifc):L.val}
+function gainAt(b,f){
+  if(!b.en)return 0;
+  switch(b.type){
+    case'amp':case'mixer':return b.g;
+    case'cplout':return -cplLoss(b.port);
+    case'adc':case'src':return 0;
+    case'drfm':return b.gain;
+    case'loss':case'limiter':return -b.il;
+    case'atten':return -(b.il+(b.on?b.att:0));
+    case'bandatt':return -(b.il+b.att[armOf(f)]);
+    case'filter':return -(b.il+((f>=b.f1&&f<=b.f2)?0:b.rej));
+    case'manifold':{
+      const ft=(tuneF!==null)?tuneF:S.P.f0,lo=ft-S.P.bwi/2,hi=ft+S.P.bwi/2;
+      const inb=ARMS.some((a,i)=>(b.auto?(a[0]<hi&&a[1]>lo):b.arms[i])&&f>=a[0]&&(f<a[1]||(i===ARMS.length-1&&f<=a[1])));
+      return -(b.il+(inb?0:b.rej));
+    }
+  }return 0;
+}
+const bbOf=(b,att)=>(b.type==='atten'&&att!==null&&att!==undefined)?Object.assign({},b,{on:att}):b;
+function fftOf(){return S.dr.find(b=>b.type==='fft'&&b.en)}
+function fftInfo(b){
+  const adc=S.dr.find(x=>x.type==='adc'&&x.en),fs=adc?adc.fs:3,enbw=WINS[b.win][1];
+  const bin=fs*1e3/b.N;
+  return{fs,enbw,bin,bw:bin*enbw,bins:S.P.bwi*1e3/bin};
+}
+function syncB(){
+  const f=fftOf(),el=document.querySelector('#top input[data-p=B]');
+  if(f){S.P.B=+fftInfo(f).bw.toFixed(3);if(el){el.value=S.P.B;el.disabled=true;el.title='FFT kanalizör elemanından hesaplanır'}}
+  else if(el){el.disabled=false;el.title=''}
+}
+function chainOf(view){
+  let c;
+  if(view==='dr')c=S.common.concat(S.dr);
+  else c=S.P.jsrc==='no'?S.jam.slice():S.common.concat(S.jam);
+  return c.map(mixEff);
+}
+
+function cascade(chain,P){
+  let G=0,F=1,inv3=0,inv2=0,f=P.f0;const rows=[];
+  chain.forEach(b=>{
+    const g=gainAt(b,f);let nf=0;
+    if(b.en)nf=(b.type==='amp'||b.type==='mixer')?b.nf:((b.type==='adc'||b.type==='drfm')?adcNF(b,f,P.B):(b.type==='src'?0:Math.max(0,-g)));
+    F+=(lin(nf)-1)/lin(G);
+    if(b.en){inv3+=lin(-(b.iip3-G));inv2+=Math.pow(10,-(b.iip2-G)/20)}
+    rows.push({g,Gprev:G,Gc:G+g,NFc:dbl(F),f,I3c:inv3>0?-dbl(inv3):Infinity});
+    G+=g;
+    if(b.en&&b.type==='mixer')f=Math.abs(f-loOf(b,P));
+    if(b.en&&b.type==='drfm')f=P.f0;
+  });
+  return{G,NF:dbl(F),IIP3:-dbl(inv3),IIP2:-20*Math.log10(inv2),rows};
+}
+function tone(cb,P,f,p0){
+  const fin=[],pin=[],pout=[],g=[],lim=[];let fc=f,p=p0,extra=0;
+  for(const b of cb){
+    fin.push(fc);pin.push(p);
+    const gk=gainAt(b,fc);let pl=p+gk,po=pl,l=false;
+    if(b.en&&b.type==='limiter'&&pl>b.leak){po=b.leak+0.05*(pl-b.leak);l=true;extra+=pl-po}
+    if(b.en&&(b.type==='amp'||b.type==='mixer')&&po>b.p1+2)po=b.p1+2;
+    if(b.en&&b.type==='src')po=b.pout;
+    if(b.en&&b.type==='drfm'&&b.mode==='max')po=b.dac;
+    g.push(gk);pout.push(po);lim.push(l);p=po;
+    if(b.en&&b.type==='mixer')fc=Math.abs(fc-loOf(b,P));
+    if(b.en&&b.type==='drfm')fc=f;
+  }
+  return{fin,pin,pout,g,lim,extra,end:p};
+}
+function gainsFor(cb,P,frf){let fc=frf;return cb.map(b=>{const g=gainAt(b,fc);if(b.en&&b.type==='mixer')fc=Math.abs(fc-loOf(b,P));if(b.en&&b.type==='drfm')fc=frf;return g})}
+
+function sigList(){
+  const l=(S.sigs||[]).filter(x=>x.en&&x.f>0).map(x=>({name:'S'+x.id,f:x.f,p:x.p}));
+  return l.length?l:[{name:'—',f:S.P.f0,p:-150}];
+}
+function Pref(){return Math.max(...sigList().map(x=>x.p))}
+function prods(chain,P,Pi,att){
+  const cb=chain.map(b=>bbOf(b,att)),n=cb.length;
+  const L=sigList(),sh=Pi-Pref();
+  const T=L.map(x=>tone(cb,P,x.f,x.p+sh));
+  let ri=0;L.forEach((x,i)=>{if(x.p>L[ri].p)ri=i});
+  const t1=T[ri];
+  const mix=cb.findIndex(b=>b.en&&b.type==='mixer'),pre=mix<0?n:mix;
+  const list=[];
+  function add(name,frf,kind,gen){
+    if(!(frf>0))return;
+    const gs=gainsFor(cb,P,frf),total=gs.reduce((a,b)=>a+b,0),per=[];let s=0;
+    for(let k=0;k<n;k++){
+      const b=cb[k];let v=-Infinity;
+      if(b.en&&b.type!=='mixer')v=gen(k,b);
+      if(isFinite(v)){let x=v;for(let j=k+1;j<n;j++)x+=gs[j];per.push(x);s+=lin(x)}else per.push(-Infinity);
+    }
+    const tot=s>0?dbl(s):-Infinity;
+    list.push({name,frf,kind,tot,ref:tot-total,per,total,inband:Math.abs(frf-P.f0)<=P.bwi/2});
+  }
+  L.forEach((x,i)=>{
+    const t=T[i];
+    add('HD2 (2·'+x.name+')',2*x.f,'hd2',(k,b)=>k<pre?2*t.pin[k]-(b.iip2+6)+t.g[k]:-Infinity);
+    add('HD3 (3·'+x.name+')',3*x.f,'hd3',(k,b)=>k<pre?3*t.pin[k]-2*(b.iip3+4.77)+t.g[k]:-Infinity);
+  });
+  for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){
+    const A=L[i],B=L[j],ta=T[i],tb=T[j];
+    add('IM3 (2·'+A.name+'−'+B.name+')',2*A.f-B.f,'im3',(k,b)=>2*ta.pin[k]+tb.pin[k]-2*b.iip3+ta.g[k]);
+    add('IM3 (2·'+B.name+'−'+A.name+')',2*B.f-A.f,'im3',(k,b)=>2*tb.pin[k]+ta.pin[k]-2*b.iip3+tb.g[k]);
+    add('IM2 ('+A.name+'+'+B.name+')',A.f+B.f,'im2',(k,b)=>k<pre?ta.pin[k]+tb.pin[k]-b.iip2+ta.g[k]:-Infinity);
+    add('IM2 (|'+B.name+'−'+A.name+'|)',Math.abs(B.f-A.f),'im2d',(k,b)=>k<pre?ta.pin[k]+tb.pin[k]-b.iip2+ta.g[k]:-Infinity);
+  }
+  const totPin=cb.map((b,k)=>dbl(T.reduce((a,t)=>a+lin(t.pin[k]),0)));
+  const heads=cb.map((b,k)=>{
+    if(!b.en||!(b.type==='amp'||b.type==='mixer'||b.type==='adc'||b.type==='drfm'))return null;
+    const ref=(b.type==='drfm')?'pin':'pout';
+    const pt=dbl(T.reduce((a,t)=>a+lin(t[ref][k]),0));
+    return b.p1-pt;
+  });
+  return{t1,T,L,totPin,list,heads,extra:Math.max(...T.map(t=>t.extra)),mix};
+}
+
+function spurInfo(chain,P,run,cas){
+  const mi=chain.findIndex(b=>b.en&&b.type==='mixer');if(mi<0)return null;
+  const b=chain[mi],LO=loOf(b,P),IFc=Math.abs(P.f0-LO),bw=P.bwi;
+  const Sup=(m,nn)=>(m===1&&nn===1)?0:b.spur[m-1][nn];
+  const win=[];
+  for(let m=1;m<=5;m++)for(let nn=0;nn<=5;nn++)for(const s of[1,-1]){
+    const fr=(nn*LO+s*IFc)/m;
+    if(fr<BLO-0.5||fr>BHI+0.5)continue;
+    const des=(m===1&&nn===1&&Math.abs(fr-P.f0)<0.01);
+    const img=(m===1&&nn===1&&!des);
+    win.push({m,nn,fr,half:bw/(2*m),sup:Sup(m,nn),tag:des?'istenen':(img?'görüntü (image)':'')});
+  }
+  win.sort((a,c)=>a.fr-c.fr);
+  const G0m=mi>0?cas.rows[mi-1].Gc:0,hits=[];
+  const tones=run.L.map((x,i)=>({n:x.name,f:x.f,t:run.T[i]}));
+  tones.forEach(T=>{
+    const Pm=T.t.pin[mi];
+    for(let m=1;m<=5;m++)for(let nn=0;nn<=5;nn++){
+      const ifv=Math.abs(m*T.f-nn*LO);
+      if(Math.abs(ifv-IFc)>bw/2)continue;
+      if(m===1&&nn===1&&Math.abs(T.f-P.f0)<=bw/2)continue;
+      const ref=Pm-G0m-Sup(m,nn)-(m-1)*(Pm+10);
+      hits.push({tone:T.n,f:T.f,m,nn,ifv,Pm,sup:Sup(m,nn),ref});
+    }
+  });
+  return{mi,b,LO,IFc,win,hits};
+}
+
+function analyse(view){
+  const P=S.P,chain=chainOf(view),cas=cascade(chain,P);
+  const N=-174+10*Math.log10(P.B*1e6)+cas.NF,MDS=N+P.snr;
+  const run=prods(chain,P,Pref(),null);
+  const pass=sigList().filter(x=>Math.abs(x.f-P.f0)<=P.bwi/2).sort((a,b)=>b.p-a.p)[0];
+  const t0=pass?tone(chain,P,pass.f,pass.p):{pin:chain.map(()=>NaN),pout:chain.map(()=>NaN),end:NaN};
+  const passName=pass?pass.name+' ('+pass.f+' GHz)':null;
+  const MDSeff=MDS+run.extra;
+  const sfdr3=(2/3)*(cas.IIP3-N),sfdr2=0.5*(cas.IIP2-N);
+  const sweep=[];let pLim=null,pCmp=null,pGh=null,ghName='';
+  for(let x=-90;x<=20;x+=1){
+    const r=prods(chain,P,x,null);
+    const lim=r.T.some(t=>t.lim.some(Boolean));
+    const cmp=r.heads.some(h=>h!==null&&h<0);
+    const m=MDS+r.extra;
+    if(lim&&pLim===null)pLim=x;
+    if(cmp&&pCmp===null)pCmp=x;
+    const bad=r.list.filter(q=>q.inband&&q.ref>m);
+    if(bad.length&&pGh===null){pGh=x;ghName=bad.map(q=>q.name).join(', ')}
+    const g=k=>{const q=r.list.find(z=>z.kind===k);return q?q.ref:-Infinity};
+    const im3=r.list.filter(z=>z.kind==='im3').reduce((a,z)=>Math.max(a,z.ref),-Infinity);
+    sweep.push({x,hd2:g('hd2'),hd3:g('hd3'),im3,im2:g('im2'),m});
+  }
+  const spur=spurInfo(chain,P,run,cas);
+  let adc=null;
+  const ai=chain.findIndex(b=>b.en&&(b.type==='adc'||b.type==='drfm'));
+  if(ai>=0){
+    const b=chain[ai],row=cas.rows[ai],prev=ai>0?cas.rows[ai-1]:{Gc:0,NFc:0};
+    const Bz=P.B*1e6,kTB=-174+10*Math.log10(Bz);
+    const sjit=-20*Math.log10(2*Math.PI*row.f*1e9*b.jit*1e-15);
+    const stot=-10*Math.log10(Math.pow(10,-b.snr/10)+Math.pow(10,-sjit/10));
+    const nB=b.pfs-stot-10*Math.log10(b.fs*1e9/2/Bz);
+    const nChain=kTB+prev.NFc+prev.Gc;
+    adc={idx:ai,b,fin:row.f,sjit,stot,enob:(stot-1.76)/6.02,nB,nChain,
+      margin:nChain-nB,dNF:cas.NF-prev.NFc,Gb:prev.Gc,
+      fsRef:b.pfs-prev.Gc,spurRef:b.pfs-b.fixed-prev.Gc,
+      drAdc:(b.pfs-prev.Gc)-MDS,nyq:Math.floor(row.f/(b.fs/2))+1,
+      level:run.totPin[ai],head:run.heads[ai]};
+  }
+  return{view,chain,cas,N,MDS,MDSeff,run,t0,passName,sfdr3,sfdr2,sweep,pLim,pCmp,pGh,ghName,spur,adc,
+    DR:pCmp!==null?(pCmp-1)-MDS:null};
+}
+
+/* ================= üst parametreler ================= */
+const PF=[['f0','DR ayar frekansı (GHz)',0.1],['grx','RX anten kazancı (dBi)',0.5],['gtx','TX anten kazancı (dBi)',0.5],['bwi','DR anlık bandı (GHz)',0.1],['B','Tespit BW (MHz, FFT varsa ondan)',1],['snr','Gerekli SNR (dB)',1]];
+function renderTop(){
+  const el=document.getElementById('top');
+  el.innerHTML=PF.map(([k,l,st])=>`<label class="f">${l}<input type="number" step="${st}" data-p="${k}" value="${S.P[k]}"></label>`).join('')+
+    `<label class="f">Frekans bandı<select id="bandsel">${BANDS.map((b,i)=>`<option value="${i}" ${S.P.band===i?'selected':''}>${b[0]}–${b[1]} GHz</option>`).join('')}</select></label>`+
+    `<label class="f">Filter bank kol genişliği<select id="armw">${[0.5,1,2].map(w=>`<option value="${w}" ${S.P.armW===w?'selected':''}>${w} GHz (${Math.ceil((BHI-BLO)/w-1e-9)} kol)</option>`).join('')}</select></label>`+
+    '';
+  document.getElementById('armw').addEventListener('input',e=>applyArmW(parseFloat(e.target.value)));
+  document.getElementById('bandsel').addEventListener('input',e=>setBand(parseInt(e.target.value)));
+  el.querySelectorAll('input[data-p]').forEach(i=>i.addEventListener('input',()=>{const v=parseFloat(i.value);if(!isNaN(v)){S.P[i.dataset.p]=v;update()}}));
+}
+
+/* band başına tipik değerler: [pasif kayıp çarpanı, {preset:[dG,dNF,dP]}] (6–18 GHz taban) */
+const BANDADJ=[
+  {m:1,a:{}},
+  {m:1.4,a:{'LNA (geniş bant)':[-3,1,-1],'Amplifikatör':[-3,1,-1],'Mikser (ayarlı LO)':[-1,1,-1],'Kanal amplifikatörü (sabit kazanç)':[-2,1,-1],'Sürücü amplifikatör':[-2,1,-2],'MPM (SSPA + TWT)':[-2,2,-3]}},
+  {m:1.8,a:{'LNA (geniş bant)':[-6,2.5,-2],'Amplifikatör':[-6,2.5,-2],'Mikser (ayarlı LO)':[-2.5,2.5,-2],'Kanal amplifikatörü (sabit kazanç)':[-4,2.5,-2],'Sürücü amplifikatör':[-4,2.5,-4],'MPM (SSPA + TWT)':[-4,4,-6]}}
+];
+function bandValues(i){
+  const A=BANDADJ[i];
+  [].concat(S.common,S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]).forEach(b=>{
+    const base=b.pk&&PRESETS[b.pk];if(!base)return;
+    if((b.type==='loss'||b.type==='limiter'||b.type==='manifold')&&base.il!==undefined)b.il=+(base.il*A.m).toFixed(1);
+    const d=A.a[b.pk];
+    if((b.type==='amp'||b.type==='mixer')&&base.g!==undefined){
+      const x=d||[0,0,0];
+      b.g=base.g+x[0];b.nf=base.nf+x[1];b.p1=base.p1+x[2];b.iip3=base.iip3+x[2];b.iip2=base.iip2+x[2];
+    }
+  });
+}
+document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('[data-ant]');if(!a)return;const inp=document.querySelector('#top input[data-p='+a.dataset.ant+']');if(inp){inp.scrollIntoView({block:'center'});inp.focus();inp.select()}});
+function calibRep(){
+  /* repeater: en kötü durum kazancı = izolasyon − req olacak şekilde kanal amp. kazancını ayarla */
+  const arr=S.P.jsrc==='rep'?S.jam:(S.jstore.rep&&S.jstore.rep.length?S.jstore.rep:null);if(!arr)return;
+  const amp=arr.find(b=>b.type==='amp'&&b.pk&&b.pk.startsWith('Kanal amplifikatörü'));if(!amp)return;
+  const keep=S.jam,keepSrc=S.P.jsrc;S.jam=arr;S.P.jsrc='rep';
+  try{const L=loopAnalysis();const d=L.act.mn-S.iso.req;amp.g=+(amp.g+d).toFixed(1)}catch(e){}
+  S.jam=keep;S.P.jsrc=keepSrc;
+}
+function setBand(i){
+  const BLO0=BLO,BHI0=BHI;
+  S.cpl.exc=+(0.7*BANDADJ[i].m).toFixed(2);
+  BLO=BANDS[i][0];BHI=BANDS[i][1];const sp=BHI-BLO,rd=x=>Math.round(x*10)/10;
+  const oLO=BLO0,oHI=BHI0;
+  S.P.band=i;S.P.f0=rd(BLO+0.75*sp);
+  S.sigs.forEach(x=>{x.f=rd(BLO+(x.f-oLO)/(oHI-oLO)*sp)});
+  setArms(S.P.armW);
+  [].concat(S.common,S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]).forEach(b=>{
+    if(b.type==='manifold')b.arms=ARMS.map(()=>1);
+    if(b.type==='bandatt')b.att=ARMS.map(()=>0);
+  });
+  S.iso.off=ARMS.map(a=>{const c=(a[0]+a[1])/2;return 0});
+  bandValues(i);
+  calibRep();
+  S.snap=null;S.sel=null;
+  document.getElementById('bandtxt').textContent=BLO+'–'+BHI;
+  renderTop();renderSigs();closeDrawer();
+}
+/* giriş sinyalleri */
+function renderSigs(){
+  const el=document.getElementById('sigs');
+  el.innerHTML='<h3>Giriş sinyalleri (anten girişi)</h3><div class="sigrows">'+S.sigs.map((x,i)=>`<div class="sigrow" data-i="${i}"><label class="chk"><input type="checkbox" data-sk="en" ${x.en?'checked':''}> S${x.id}</label>
+   <label>Frekans (GHz)<input type="number" step="0.1" data-sk="f" value="${x.f}"></label>
+   <label>Güç (dBm)<input type="number" step="1" data-sk="p" value="${x.p}"></label>
+   <button data-sdel="${i}" ${S.sigs.length<2?'disabled':''} title="Sinyali sil">✕</button></div>`).join('')+'</div>'+
+   (S.sigs.length<4?'<button id="sigadd">+ Sinyal ekle</button>':'')+
+   '<p class="note">DR bandından (DR ayar frekansı ± anlık bant/2) geçen en güçlü sinyalin seviyesi blok şemada gösterilir. Hayalet ürünler (harmonik, IM2, IM3) tüm sinyallerden ve sinyal çiftlerinden hesaplanır.</p>';
+}
+document.getElementById('sigs').addEventListener('input',e=>{
+  const t=e.target,row=t.closest('.sigrow');if(!row||!t.dataset.sk)return;const x=S.sigs[+row.dataset.i];
+  if(t.type==='checkbox')x.en=t.checked;else{const v=parseFloat(t.value);if(isNaN(v))return;x[t.dataset.sk]=v}
+  update();
+});
+document.getElementById('sigs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='sigadd'){const id=Math.max(0,...S.sigs.map(x=>x.id))+1,sp=BHI-BLO;S.sigs.push({id,f:Math.round((BLO+0.125*sp+(id-2)*0.2)*10)/10,p:-12,en:true});renderSigs();update()}
+  if(b.dataset.sdel!==undefined&&S.sigs.length>1){S.sigs.splice(+b.dataset.sdel,1);renderSigs();update()}
+});
+function applyArmW(nw){
+  const old=ARMS.slice();setArms(nw);S.P.armW=nw;
+  const idx=c=>{const i=old.findIndex(a=>c>=a[0]&&c<a[1]);return i<0?old.length-1:i};
+  const cen=ARMS.map(a=>(a[0]+a[1])/2);
+  [].concat(S.common,S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]).forEach(b=>{
+    if(b.type==='manifold')b.arms=cen.map(c=>b.arms[idx(c)]);
+    if(b.type==='bandatt')b.att=cen.map(c=>b.att[idx(c)]);
+  });
+  S.iso.off=cen.map(c=>S.iso.off[idx(c)]);
+  if(S.snap)S.snap=null;
+  if(S.sel)openDrawer();
+  update();
+}
+/* ================= blok şema ================= */
+const BW=138,BH=92,GAP=46,X0=74,YD=26,YC=190,YJ=340;
+function openRanges(b){
+  const lo=S.P.f0-S.P.bwi/2,hi=S.P.f0+S.P.bwi/2,out=[];
+  ARMS.forEach((a,i)=>{
+    const open=b.auto?(a[0]<hi&&a[1]>lo):b.arms[i];
+    if(!open)return;
+    if(out.length&&Math.abs(out[out.length-1][1]-a[0])<1e-9)out[out.length-1][1]=a[1];else out.push([a[0],a[1]]);
+  });
+  return out;
+}
+function blockLines(b,P){
+  const g=(v,d)=>(+v).toFixed(d===undefined?1:d).replace(/\.0$/,'');
+  switch(b.type){
+    case'amp':return['G: '+g(b.g)+' dB','NF: '+g(b.nf)+' dB','P1dB: '+g(b.p1)+' dBm'];
+    case'mixer':return['G: '+g(b.g)+' dB','NF: '+g(b.nf)+' dB','LO: '+g(loOf(b,P))+' GHz'];
+    case'loss':return['IL: '+g(b.il)+' dB'];
+    case'cplout':return[(b.port==='thru'?'Ana kol':'Bağlı kol'),'IL: '+g(cplLoss(b.port))+' dB'];
+    case'filter':return['IL: '+g(b.il)+' dB','Bant: '+g(b.f1)+'–'+g(b.f2)+' GHz','Bastırma: '+g(b.rej)+' dB'];
+    case'manifold':return['IL: '+g(b.il)+' dB','Geçen: '+(openRanges(b).map(q=>(+q[0].toFixed(2))+'–'+(+q[1].toFixed(2))).join(', ')||'yok')+' GHz','Bastırma: '+g(b.rej)+' dB'];
+    case'fft':{const q=fftInfo(b);return['FFT: '+b.N+' · '+WINS[b.win][0],'Bin: '+g(q.bin,2)+' MHz','Tespit BW: '+g(q.bw,2)+' MHz']}
+    case'adc':return['Bit: '+b.n,'fs: '+g(b.fs)+' GSPS','Tam ölçek: '+g(b.pfs)+' dBm'];
+    case'drfm':return['Bit: '+b.n,b.mode==='max'?'Çıkış: '+g(b.dac)+' dBm (maks)':'Kazanç: '+g(b.gain)+' dB','Gecikme: '+g(b.lat)+' ns'];
+    case'src':return['Çıkış: '+g(b.pout)+' dBm','BW: '+g(b.bn)+' MHz'];
+    case'atten':return['IL: '+g(b.il)+' dB','Adım: '+g(b.att)+' dB '+(b.on?'(açık)':'(kapalı)')];
+    case'bandatt':return['IL: '+g(b.il)+' dB','Ek att. (maks): '+g(Math.max(...b.att))+' dB'];
+    case'limiter':return['IL: '+g(b.il)+' dB','Sızıntı: '+g(b.leak)+' dBm'];
+  }return[];
+}
+function tr(s,n){return s.length>n?s.slice(0,n-1)+'…':s}
+const fmtLv=v=>isFinite(v)?v.toFixed(1):'';
+function renderDiagram(dr,jm){
+  {const A0=(S.P.view==='dr'||S.P.jsrc==='no')?dr:jm,ln=document.getElementById('lvlnote');
+   if(ln)ln.textContent=A0.passName?'(oklar üstündeki sayı: DR bandından geçen '+A0.passName+' sinyalinin o noktadaki seviyesi, dBm)':'(DR bandında sinyal yok: seviye etiketi gösterilmiyor)'}
+  const P=S.P;
+  const nc=S.common.length,nd=S.dr.length,nj=S.jam.length;
+  const cRight=X0+(nc?nc*(BW+GAP)-GAP:0);
+  const cbx=nc?cRight+GAP:X0;
+  const sx=cbx+BW;
+  const bx0=sx+34;
+  const maxB=Math.max(nd-1,nj-1,1);
+  const W=bx0+maxB*(BW+GAP)+BW+200,H=YJ+BH+110;
+  let o=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--mute)"/></marker></defs>`;
+  const line=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--mute)" stroke-width="1.6" marker-end="url(#ar)"/>`;
+  const plus=(cx,cy,ch,idx)=>`<g class="pl" data-ch="${ch}" data-idx="${idx}"><circle cx="${cx}" cy="${cy}" r="9"/><text x="${cx}" y="${cy+4.5}" text-anchor="middle">+</text></g>`;
+  /* anten */
+  o+=`<g><path d="M18 ${YC+BH/2} L40 ${YC+BH/2-18} L40 ${YC+BH/2+18} Z" fill="var(--soft)" stroke="var(--mute)"/><text x="29" y="${YC+BH/2-24}" text-anchor="middle">RX ANT</text><text x="29" y="${YC+BH/2+48}" text-anchor="middle" class="lvl">G ${S.P.grx} dBi</text><rect class="antHit" data-ant="grx" x="10" y="${YC+BH/2-38}" width="40" height="96" fill="transparent" style="cursor:pointer"/></g>`;
+  const drA=dr,jmA=jm;
+  /* ortak */
+  const firstCommon=(S.P.view==='dr'||S.P.jsrc==='no')?dr:jm;
+  let px=44;
+  S.common.forEach((b,i)=>{
+    const x=X0+i*(BW+GAP);
+    o+=line(i===0?44:x-GAP,YC+BH/2,x,YC+BH/2);
+    o+=boxSVG(b,'common',x,YC,firstCommon,i);
+    const lv=firstCommon.t0.pin[i];
+    o+=`<text class="lvl" x="${(i===0?44:x-GAP)+2}" y="${YC+BH/2-6}">${fmtLv(lv)}</text>`;
+    o+=plus(i===0?(44+x)/2+0:x-GAP/2,YC+BH/2+18,'common',i);
+  });
+  if(nc){o+=line(cRight,YC+BH/2,cbx,YC+BH/2);
+    const lv=firstCommon.t0.pin[nc];
+    o+=`<text class="lvl" x="${cRight+2}" y="${YC+BH/2-6}">${fmtLv(lv)}</text>`;
+    o+=plus(cRight+GAP/2,YC+BH/2+18,'common',nc);}
+  else{o+=line(44,YC+BH/2,cbx,YC+BH/2);o+=plus(60,YC+BH/2+18,'common',0)}
+  /* bölme noktası */
+  {const C=S.cpl,tD=cplLoss('thru'),tJ=cplLoss('cpl'),sl=S.sel&&S.sel.ch==='cpl';
+   o+=`<g class="bx ${sl?'sel':''}" data-ch="cpl" data-id="0"><rect class="b" x="${cbx}" y="${YC}" width="${BW}" height="${BH}" rx="9" fill="var(--t-loss)"/>
+    <text class="n" x="${cbx+8}" y="${YC+18}">Kuplör (2 çıkış)</text>
+    <text class="t" x="${cbx+8}" y="${YC+34}">C ${C.c} dB · ek ${C.exc} dB</text>
+    <text class="t" x="${cbx+8}" y="${YC+50}">DR −${f1(C.swap?tJ:tD)} · Jam −${f1(C.swap?tD:tJ)} dB</text>
+    <text class="lvl" x="${cbx+8}" y="${YC+66}">${C.swap?'(kollar değiştirildi)':'ana: DR, bağlı: jammer'}</text></g>`;}
+  /* kollar */
+  function branch(arr,ch,y,A,label,endTxt){
+    const mid=y+BH/2;
+    const noRx=(ch==='jam'&&S.P.jsrc==='no');
+    if(!noRx)o+=`<path d="M${sx} ${YC+BH/2} V${mid} H${bx0}" fill="none" stroke="var(--mute)" stroke-width="1.6" marker-end="url(#ar)"/>`;
+    o+=`<text x="${bx0}" y="${y-8}" style="fill:var(--ink);font-weight:700">${label}</text>`;
+    const off=noRx?0:nc,h0=(arr.length&&arr[0].type==='cplout')?1:0;
+    arr.forEach((b,i)=>{
+      if(i<h0)return;const k=i-h0;
+      const x=bx0+k*(BW+GAP);
+      if(k>0)o+=line(x-GAP,mid,x,mid);
+      o+=boxSVG(b,ch,x,y,A,off+i);
+      if(b.type==='mixer'&&b.en)o+=loSVG(b,x,y,ch);
+      const lv=A.t0.pin[off+i];
+      o+=`<text class="lvl" x="${k>0?x-GAP+2:bx0-GAP+8}" y="${mid-6}">${fmtLv(lv)}</text>`;
+      o+=plus(k>0?x-GAP/2:bx0-GAP/2+6,mid+18,ch,i);
+    });
+    const ex=bx0+arr.length*(BW+GAP)-(arr.length?GAP:0)+ (arr.length?0:0);
+    const nv=arr.length-h0,lastX=nv>0?bx0+(nv-1)*(BW+GAP)+BW:bx0-0;
+    o+=line(lastX,mid,lastX+GAP,mid);
+    o+=plus(lastX+GAP/2,mid+18,ch,arr.length);
+    if(ch==='dr'){const mo=A.MDS+A.cas.G;
+      o+=`<rect x="${lastX+GAP}" y="${mid-24}" width="150" height="48" rx="14" fill="var(--soft)" stroke="var(--line)"/><text x="${lastX+GAP+75}" y="${mid-5}" text-anchor="middle" style="fill:var(--ink);font-weight:700">MDS: ${mo.toFixed(1)} dBm</text><text x="${lastX+GAP+75}" y="${mid+12}" text-anchor="middle" class="lvl">çıkışta · anten: ${A.MDS.toFixed(1)} dBm</text>`;
+    }else{
+      const ch2=A.chain;let mi2=-1;ch2.forEach((b,i)=>{if(b.en&&b.type==='amp')mi2=i});
+      let pmax=null;if(mi2>=0){pmax=ch2[mi2].p1;for(let i=mi2+1;i<ch2.length;i++)if(ch2[i].en)pmax+=gainAt(ch2[i],S.P.f0)}
+      const po=(S.P.jsrc==='no'&&JD)?JD.ptx:(isFinite(A.t0.end)?A.t0.end:null),G=S.P.gtx,f=v=>v===null?'—':v.toFixed(1);
+      o+=`<rect x="${lastX+GAP}" y="${mid-30}" width="176" height="60" rx="14" fill="var(--soft)" stroke="var(--line)"/><text x="${lastX+GAP+88}" y="${mid-12}" text-anchor="middle" style="fill:var(--ink);font-weight:700">Pout: ${f(po)} dBm</text><text x="${lastX+GAP+88}" y="${mid+4}" text-anchor="middle" class="lvl">EIRP: ${po===null?'—':(po+G).toFixed(1)} dBm (G ${G} dBi)</text><text x="${lastX+GAP+88}" y="${mid+19}" text-anchor="middle" class="lvl">maks: ${f(pmax)} dBm · EIRP ${pmax===null?'—':(pmax+G).toFixed(1)}</text>`;
+      {const tx0=lastX+GAP+176+26;o+=`<line x1="${lastX+GAP+176}" y1="${mid}" x2="${tx0}" y2="${mid}" stroke="var(--mute)" stroke-width="1.6"/><path d="M${tx0} ${mid-16} L${tx0+22} ${mid} L${tx0} ${mid+16} Z" fill="var(--soft)" stroke="var(--mute)"/><text x="${tx0+10}" y="${mid-24}" text-anchor="middle">TX ANT</text><text x="${tx0+10}" y="${mid+32}" text-anchor="middle" class="lvl">G ${S.P.gtx} dBi</text><rect data-ant="gtx" x="${tx0-6}" y="${mid-38}" width="40" height="80" fill="transparent" style="cursor:pointer"/>`}
+    }
+    const lv=A.t0.end;
+    o+=`<text class="lvl" x="${lastX+2}" y="${mid-6}">${fmtLv(lv)}</text>`;
+  }
+  branch(S.dr,'dr',YD,dr,'DR kolu','→ ADC');
+  branch(S.jam,'jam',YJ,jm,'Jammer kolu — '+({rep:'repeater',drfm:'DRFM',no:'noise oscillator (RX yok)'})[S.P.jsrc],'→ TX anten');
+  if(S.P.jsrc!=='no'){
+    const arr=S.jam,mid=YJ+BH/2,I=S.iso;
+    const nvj=arr.length-((arr.length&&arr[0].type==='cplout')?1:0);
+    const lastX=nvj>0?bx0+(nvj-1)*(BW+GAP)+BW:bx0;
+    const pcx=lastX+GAP+176+26+6,yfb=YJ+BH+78,xin=29;
+    const isD=(S.P.jsrc==='drfm'&&JD);
+    const mgn=isD?JD.mn:LOOP.act.mn,fmx=isD?JD.fm:LOOP.act.fm;
+    const act={mn:mgn,fm:fmx},ok=act.mn>=I.req,col=ok?'var(--good)':'var(--bad)';
+    const sel=S.sel&&S.sel.ch==='iso';
+    o+=`<path d="M${pcx} ${mid+18} V${yfb} H${xin} V${YC+BH/2+22}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar)"/>`;
+    const bxm=Math.max(40,(xin+pcx)/2-100);
+    o+=`<g class="bx isoBox ${sel?'sel':''}" data-ch="iso" data-id="0"><rect class="b" x="${bxm}" y="${yfb-26}" width="200" height="52" rx="9" fill="var(--soft)"/>
+      <text class="n" x="${bxm+8}" y="${yfb-9}">Antenler arası izolasyon (TX→RX)</text>
+      <text class="t" x="${bxm+8}" y="${yfb+6}">${ANT[I.tx]} → ${ANT[I.rx]}: ${I.m[I.tx][I.rx]} dB</text>
+      <text class="lvl" x="${bxm+8}" y="${yfb+20}" style="fill:${col}">${isD?'S/J marjı':'en kötü marj'} ${act.mn.toFixed(1)} dB @ ${act.fm.toFixed(2)} GHz</text></g>`;
+  }
+  o+='</svg>';
+  document.getElementById('diag').innerHTML=o;
+}
+function loRange(b){
+  const L=b.lo,sg=L.side==='high'?1:-1;
+  const lo=L.rangeAuto?BLO+sg*L.ifc:L.min,hi=L.rangeAuto?BHI+sg*L.ifc:L.max;
+  const cur=loOf(b,S.P),img=2*cur-S.P.f0;
+  return{lo,hi,cur,img,ifa:Math.abs(S.P.f0-cur),ok:cur>=lo-1e-9&&cur<=hi+1e-9};
+}
+function loSVG(b,x,y,ch){
+  const R=loRange(b),h=54,yy=ch==='dr'?y+BH+54:y-96;
+  const ax=x+BW/2,y1=ch==='dr'?yy:yy+h,y2=ch==='dr'?y+BH+2:y-1;
+  const sel=S.sel&&S.sel.id===b.id&&S.sel.part==="lo";
+  return`<line x1="${ax}" x2="${ax}" y1="${y1}" y2="${y2}" stroke="var(--mute)" stroke-width="1.6" marker-end="url(#ar)"/>
+   <g class="bx ${sel?'sel':''}" data-ch="${ch}" data-id="${b.id}" data-part="lo"><rect class="b" x="${x}" y="${yy}" width="${BW}" height="${h}" rx="9" fill="var(--t-mixer)"/>
+   <text class="n" x="${x+8}" y="${yy+16}">LO · ${b.lo.follow?(b.lo.side==='high'?'üstten':'alttan'):'sabit'}</text>
+   <text class="t" x="${x+8}" y="${yy+31}">Aralık: ${R.lo.toFixed(1)}–${R.hi.toFixed(1)} GHz</text>
+   <text class="lvl" x="${x+8}" y="${yy+46}">Şimdi: ${R.cur.toFixed(1)} GHz</text></g>`;
+}
+function boxSVG(b,ch,x,y,A,idx){
+  const cmp=A.run.heads[idx]!==null&&A.run.heads[idx]<0;
+  const lim=A.run.T.some(t=>t.lim[idx]);
+  const sel=S.sel&&S.sel.id===b.id&&!S.sel.part;
+  const row=A.cas.rows[idx];
+  return`<g class="bx ${b.en?'':'off'} ${sel?'sel':''} ${cmp?'cmp':''}" data-ch="${ch}" data-id="${b.id}">
+    <rect class="b" x="${x}" y="${y}" width="${BW}" height="${BH}" rx="9" fill="var(--t-${({bandatt:'atten',adc:'mixer',drfm:'mixer',src:'limiter',cplout:'loss',fft:'filter'})[b.type]||b.type})"/>
+    <text class="n" x="${x+8}" y="${y+18}">${tr(b.name,19).replace(/&/g,'&amp;')}</text>
+    <text class="t" x="${x+8}" y="${y+34}">${TYPELABEL[b.type]}${b.en?'':' · bypass'}${lim?' · limiting':''}${cmp?' · SIKIŞMA':''}</text>
+    ${blockLines(b,S.P).map((t,i)=>`<text class="t" x="${x+8}" y="${y+52+i*15}">${t}</text>`).join('')}
+    </g>${(()=>{const tx=b.type==='mixer'?x+BW/2+8:x+4;return`<text class="lvl" x="${tx}" y="${y+BH+14}">ΣG: ${row.Gc.toFixed(1)} dB</text><text class="lvl" x="${tx}" y="${y+BH+28}">ΣNF: ${row.NFc.toFixed(1)} dB</text><text class="lvl" x="${tx}" y="${y+BH+42}">ΣIIP3: ${isFinite(row.I3c)?row.I3c.toFixed(1):'—'} dBm</text>`})()}`;
+}
+document.getElementById('diag').addEventListener('click',e=>{
+  const pl=e.target.closest('.pl');
+  if(pl){showPop(e,pl.dataset.ch,+pl.dataset.idx);e.stopPropagation();return}
+  const bx=e.target.closest('.bx');
+  if(bx){S.sel={ch:bx.dataset.ch,id:+bx.dataset.id,part:bx.dataset.part};openDrawer();update()}
+});
+function showPop(e,ch,idx){
+  const p=document.getElementById('pop');
+  p.innerHTML=Object.keys(PRESETS).map(k=>`<button data-n="${k}">${k}</button>`).join('');
+  p.style.display='block';
+  const r=document.getElementById('diag').getBoundingClientRect();
+  p.style.left=Math.min(e.pageX,window.innerWidth-240)+'px';p.style.top=(e.pageY+10)+'px';
+  p.onclick=ev=>{const b=ev.target.closest('button');if(!b)return;
+    const nb=mk(b.dataset.n);S[ch].splice(idx,0,nb);p.style.display='none';
+    S.sel={ch,id:nb.id};openDrawer();update()};
+}
+document.addEventListener('click',e=>{if(!e.target.closest('#pop'))document.getElementById('pop').style.display='none'});
+
+/* ================= çekmece ================= */
+const numF=(label,key,b,step)=>`<label>${label}<input type="number" step="${step||0.1}" data-k="${key}" value="${b[key]}"></label>`;
+function formHTML(b){
+  let f='';const ip=numF('IIP3 (dBm)','iip3',b,1)+numF('IIP2 (dBm)','iip2',b,1);
+  switch(b.type){
+    case'loss':f=numF('Kayıp (dB)','il',b)+ip;break;
+    case'filter':f=numF('Kayıp (dB)','il',b)+numF('f alt (GHz)','f1',b)+numF('f üst (GHz)','f2',b)+numF('Bastırma (dB)','rej',b,1)+ip;break;
+    case'manifold':f=numF('Kayıp (dB)','il',b)+numF('Kapalı kol izolasyonu (dB)','rej',b,1)+`<label style="grid-column:1/-1;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-k="auto" ${b.auto?'checked':''}> Otomatik: yalnızca f₀ çevresindeki kollar açık</label>`+ip;break;
+    case'src':f=numF('Çıkış gücü (dBm)','pout',b,1)+numF('Gürültü bandı (MHz)','bn',b,50)+ip;break;
+    case'drfm':f=numF('Örnekleme (GSPS)','fs',b)+numF('Bit sayısı','n',b,1)+numF('SNR, jitter hariç (dBFS)','snr',b,0.5)+numF('Açıklık jitter (fs rms)','jit',b,5)+numF('ADC tam ölçek (dBm)','pfs',b,0.5)+numF('Harmonik SFDR (dBc)','hd',b,1)+numF('Sabit spur (dBFS)','fixed',b,1)+
+      `<label>Çıkış modu<select data-k="mode"><option value="max" ${b.mode==='max'?'selected':''}>maksimum güç</option><option value="gain" ${b.mode==='gain'?'selected':''}>sabit kazanç</option></select></label>`+
+      numF('DAC çıkışı, maks. güç (dBm)','dac',b,1)+numF('Sabit kazanç (dB)','gain',b,1)+numF('Gecikme (ns)','lat',b,5);break;
+    case'fft':f=`<label>FFT noktası<select data-k="N">${NFFT.map(n=>`<option value="${n}" ${b.N===n?'selected':''}>${n}</option>`).join('')}</select></label><label>Pencere<select data-k="win">${Object.keys(WINS).map(k=>`<option value="${k}" ${b.win===k?'selected':''}>${WINS[k][0]} (ENBW ${WINS[k][1]})</option>`).join('')}</select></label>`;break;
+    case'adc':f=numF('Örnekleme (GSPS)','fs',b)+numF('Bit sayısı','n',b,1)+numF('SNR, jitter hariç (dBFS)','snr',b,0.5)+numF('Açıklık jitter (fs rms)','jit',b,5)+numF('Tam ölçek (dBm)','pfs',b,0.5)+numF('Harmonik SFDR (dBc, −1 dBFS)','hd',b,1)+numF('Sabit spur (dBFS)','fixed',b,1);break;
+    case'atten':f=numF('Kayıp (dB)','il',b)+numF('Adım (dB)','att',b)+`<label>Adım açık<input type="checkbox" data-k="on" ${b.on?'checked':''}></label>`+ip;break;
+    case'limiter':f=numF('Kayıp (dB)','il',b)+numF('Düz sızıntı çıkışı (dBm)','leak',b,1)+ip;break;
+    case'bandatt':f=numF('Kayıp (dB)','il',b)+ip;break;
+    case'amp':f=numF('Kazanç (dB)','g',b)+numF('NF (dB)','nf',b)+numF('Çıkış P1dB (dBm)','p1',b,1)+numF('Ters izolasyon (dB)','riso',b,1)+ip;break;
+    case'mixer':f=numF('Dönüşüm kazancı (dB)','g',b)+numF('NF (dB)','nf',b)+numF('Çıkış P1dB (dBm)','p1',b,1)+numF('İstenen LO sürücü seviyesi (dBm)','lop',b,1)+numF('LO→RF izolasyonu (dB)','lkRF',b,1)+numF('LO→IF izolasyonu (dB)','lkIF',b,1)+ip+'<p class="note" style="grid-column:1/-1">LO ayrı bir elemandır: frekans, IF ve güç ayarları için şemadaki LO kutusuna tıkla.</p>';break;
+  }
+  let arms='';
+  if(b.type==='bandatt')arms='<p class="note" style="margin:8px 0 2px">Banda göre ek zayıflatma (dB)</p><div class="grid">'+ARMS.map((a,j)=>`<label>${a[0]}–${a[1]} GHz<input type="number" step="0.5" data-att="${j}" value="${b.att[j]}"></label>`).join('')+'</div>';
+  if(b.type==='manifold')arms='<p class="note" style="margin:8px 0 2px">'+(b.auto?'Elle seçim (otomatik kapalıyken geçerli):':'Açık kollar:')+'</p><div class="arms">'+ARMS.map((a,j)=>`<label><input type="checkbox" data-arm="${j}" ${b.arms[j]?'checked':''}>${a[0]}–${a[1]}</label>`).join('')+'</div>';
+  return`<div class="grid"><label style="grid-column:1/-1">Ad<input type="text" data-k="name" value="${b.name.replace(/"/g,'&quot;')}"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-k="en" ${b.en?'checked':''}> Devrede</label>${f}</div>${arms}
+    <div class="acts"><button data-a="up">↑ Öne</button><button data-a="down">↓ Arkaya</button><button data-a="del">Sil</button></div>`;
+}
+function cplForm(){
+  const C=S.cpl;
+  return`<p class="note">Tek kuplör iki kolu birlikte belirler: bağlı kolun kaybını azaltırsan ana kolun kaybı artar. Ana kol kaybı = −10·log(1−10^(−C/10)) + ek kayıp, bağlı kol kaybı = C + ek kayıp.</p>
+   <div class="grid"><label>Bağlama C (dB)<input type="number" step="0.5" data-cpl="c" value="${C.c}"></label>
+   <label>Ek kayıp (dB)<input type="number" step="0.1" data-cpl="exc" value="${C.exc}"></label>
+   <label style="grid-column:1/-1;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-cpl="swap" ${C.swap?'checked':''}> Kolları değiştir (bağlı kol DR, ana kol jammer)</label></div>`;
+}
+function renderCplInfo(){
+  const el=document.getElementById('dinfo'),C=S.cpl,keep=C.c,rows=[];
+  [3,6,10,15,20].forEach(c=>{S.cpl.c=c;const a=analyse('dr'),j=analyse('jam');
+    rows.push(`<tr><td>${c}</td><td>${f1(cplLoss('thru'))}</td><td>${f1(cplLoss('cpl'))}</td><td>${f1(a.cas.NF)}</td><td>${f1(a.MDS)}</td><td>${f1(j.cas.G)}</td></tr>`)});
+  S.cpl.c=keep;
+  el.innerHTML=`<hr><h3 style="margin:0 0 6px;font-size:13px">Bağlama değerine göre denge</h3>
+   <div class="scroll"><table><thead><tr><th>C</th><th>ana IL</th><th>bağlı IL</th><th>DR NF</th><th>DR MDS</th><th>Jam kazanç</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+   <p class="note">Ana kol DR'a gidiyorsa C büyüdükçe DR kaybı düşer, NF ve hassasiyet iyileşir. Jammer kolunun kaybı artar, jammer zincirinin kazancı düşer (repeater döngü kazancı da). Sabit DR NF ihtiyacı ile jammer'ın gereken kazancı arasındaki ödünleşim burada görünür.</p>`;
+}
+document.getElementById('dform').addEventListener('input',e=>{
+  const t=e.target,k=t.dataset.cpl;if(k===undefined)return;
+  if(t.type==='checkbox')S.cpl[k]=t.checked;
+  else{const v=parseFloat(t.value);if(isNaN(v)||(k==='c'&&v<=0))return;S.cpl[k]=v}
+  update();
+});
+function loForm(b){
+  const L=b.lo,nf=(lab,k,st)=>`<label>${lab}<input type="number" step="${st||0.1}" data-lo="${k}" value="${L[k]}"></label>`;
+  const cb=(lab,k)=>`<label style="grid-column:1/-1;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-lo="${k}" ${L[k]?'checked':''}> ${lab}</label>`;
+  return`<p class="note">LO mikserden bağımsız bir elemandır. Mikser yalnızca LO frekansını okur.</p><div class="grid">
+   ${cb('LO, DR ayar frekansını izlesin (LO = f_DR ∓ IF)','follow')}
+   ${L.follow?nf('IF merkezi (GHz)','ifc')+`<label>LO tarafı<select data-lo="side"><option value="low" ${L.side==='low'?'selected':''}>alttan (f−IF)</option><option value="high" ${L.side==='high'?'selected':''}>üstten (f+IF)</option></select></label>`:nf('Sabit LO frekansı (GHz)','val')}
+   ${cb('Ayar aralığı otomatik (bant, IF, taraf)','rangeAuto')}
+   ${L.rangeAuto?'':nf('Aralık alt (GHz)','min')+nf('Aralık üst (GHz)','max')}
+   ${nf('LO çıkış gücü (dBm)','pw',0.5)}</div>`;
+}
+function loLeak(b){
+  const view=S.dr.some(x=>x.id===b.id)?'dr':'jam',chain=chainOf(view),mi=chain.findIndex(x=>x.id===b.id);
+  if(mi<0)return null;
+  const R=loRange(b),fl=R.cur,pw=b.lo.pw;
+  let back=0;
+  for(let i=0;i<mi;i++){const x=chain[i];if(!x.en)continue;back+=x.type==='amp'?-(x.riso===undefined?20:x.riso):Math.min(0,gainAt(x,fl))}
+  const toAnt=pw-(b.lkRF===undefined?25:b.lkRF)+back;
+  let fwd=0,hasAdc=null;const st=[];let lv=pw-(b.lkIF===undefined?20:b.lkIF);
+  for(let i=mi+1;i<chain.length;i++){const x=chain[i];if(!x.en)continue;
+    if(x.type==='adc'||x.type==='drfm'){hasAdc=x;st.push({name:x.name,pin:lv,pout:lv,mg:x.pfs-lv,fs:true});break}
+    const g=(x.type==='amp'||x.type==='mixer')?x.g:gainAt(x,fl),pout=lv+g;
+    st.push({name:x.name,pin:lv,pout,mg:(x.type==='amp'||x.type==='mixer')?x.p1-pout:null});
+    lv=pout;fwd+=g}
+  const atIF=pw-(b.lkIF===undefined?20:b.lkIF)+fwd;
+  return{view,fl,toAnt,atIF,adc:hasAdc,inband:fl>=BLO&&fl<=BHI,back,fwd,st,l0:pw-(b.lkIF===undefined?20:b.lkIF)};
+}
+function renderLoInfo(b){
+  const L=b.lo,R=loRange(b),el=document.getElementById('dinfo'),dm=L.pw-(b.lop===undefined?13:b.lop),pen=loPen(b),K=loLeak(b);
+  const A=K?ANALYSIS[K.view]:null;
+  el.innerHTML=`<hr><h3 style="margin:0 0 6px;font-size:13px">LO durumu</h3><div class="kv">
+   <span>Ayar aralığı (bant ${BLO}–${BHI} GHz)</span><span>${R.lo.toFixed(2)}–${R.hi.toFixed(2)} GHz</span>
+   <span>Şimdiki LO (DR ayar ${S.P.f0} GHz)</span><span class="${R.ok?'':'flag'}">${R.cur.toFixed(2)} GHz${R.ok?'':' (aralık dışı)'}</span>
+   <span>Gerçek IF</span><span>${R.ifa.toFixed(2)} GHz</span>
+   <span>Görüntü frekansı</span><span>${R.img.toFixed(2)} GHz</span>
+   <span>LO gücü − mikserin istediği</span><span class="${dm<-0.05?'flag':''}">${dm>=0?'+':''}${dm.toFixed(1)} dB</span></div>
+   <h3 style="margin:12px 0 6px;font-size:13px">LO sürücüsünün mikser performansına etkisi</h3><div class="kv">
+   <span>Dönüşüm kaybı</span><span>${f1(-b.g)} → ${f1(-b.g+0.5*pen)} dB</span>
+   <span>NF</span><span>${f1(b.nf)} → ${f1(b.nf+0.5*pen)} dB</span>
+   <span>P1dB / IIP3</span><span>${f1(b.p1)} / ${f1(b.iip3)} → ${f1(b.p1-pen)} / ${f1(b.iip3-pen)} dBm</span>
+   <span>Spur bastırması (m·RF ± n·LO)</span><span>${pen>0?'−'+f1(pen)+' dB':'değişmedi'}</span></div>
+   <p class="note">Kural (tipik): LO istenenin altına düşen her dB için dönüşüm kaybı +0,5 dB, NF +0,5 dB, P1dB/IIP3/IIP2 −1 dB, spur bastırması −1 dB. Fazla sürmek bu modelde ek bir kazanç sağlamaz.</p>
+   ${K?`<h3 style="margin:12px 0 6px;font-size:13px">LO sızması</h3><div class="kv">
+   <span>LO → RF portu → antene (${f1(K.back)} dB ters yol)</span><span class="${A&&K.toAnt>A.MDS?'flag':''}">${f1(K.toAnt)} dBm</span>
+   <span>Antene sızan LO, ${K.fl.toFixed(1)} GHz</span><span>${K.inband?'çalışma bandı içinde':'bant dışı'}</span>
+   <span>MDS ile fark</span><span>${A?f1(K.toAnt-A.MDS)+' dB':'—'}</span>
+   <span>LO → IF portu (${f1(K.fwd)} dB IF zinciri)</span><span>${f1(K.atIF)} dBm</span>
+   <span>${K.adc?'ADC tam ölçeğine marj':'zincir sonu'}</span><span class="${K.adc&&K.atIF>K.adc.pfs-6?'flag':''}">${K.adc?f1(K.adc.pfs-K.atIF)+' dB':'—'}</span></div>
+   <h3 style="margin:12px 0 6px;font-size:13px">LO sızıntısı, IF zincirinde kat kat (${K.l0>-200?'mikser çıkışı '+f1(K.l0)+' dBm':''})</h3>
+   <div class="scroll"><table><thead><tr><th>Blok</th><th>Giriş dBm</th><th>Çıkış dBm</th><th>Sıkışma/FS marjı dB</th></tr></thead><tbody>${K.st.map(q=>`<tr><td>${q.name}</td><td>${f1(q.pin)}</td><td>${q.fs?'—':f1(q.pout)}</td><td class="${q.mg!==null&&q.mg<6?'flag':''}">${q.mg===null?'—':f1(q.mg)}</td></tr>`).join('')}</tbody></table></div>
+   <p class="note">Antene sızıntı, LO'nun RF portuna kaçan kısmının önündeki bloklardan (LNA ters izolasyonu, filtre, filter bank, kuplör, limiter) geri gitmesiyle hesaplanır. Filter bank kapalı kolda LO'yu çok bastırır. LO bant içindeyse yayınlanan sinyal olarak görünür. IF portu sızıntısı IF filtresi ve yükselteçlerden geçip ADC'ye gider. Port izolasyonlarını mikser çekmecesinden gir.</p>`:''}`;
+}
+document.getElementById('dform').addEventListener('input',e=>{
+  const t=e.target,k=t.dataset.lo;if(k===undefined)return;const s0=findSel();if(!s0)return;const L=s0.b.lo;
+  if(t.type==='checkbox'){L[k]=t.checked;update();openDrawer();return}
+  if(t.tagName==='SELECT'){L[k]=t.value;update();return}
+  const v=parseFloat(t.value);if(isNaN(v))return;L[k]=v;update();
+});
+function findSel(){
+  if(!S.sel||S.sel.ch==='iso'||S.sel.ch==='cpl')return null;
+  const arr=S[S.sel.ch];const i=arr.findIndex(x=>x.id===S.sel.id);
+  return i<0?null:{arr,i,b:arr[i]};
+}
+function openDrawer(){
+  const s=findSel();const dw=document.getElementById('drawer');
+  if(S.sel&&S.sel.ch==='iso'){
+    dw.classList.add('open');
+    document.getElementById('dtitle').textContent='TX→RX izolasyon ve döngü';
+    document.getElementById('dform').innerHTML=isoForm();
+    renderIsoInfo();return;
+  }
+  if(S.sel&&S.sel.ch==='cpl'){
+    dw.classList.add('open');
+    document.getElementById('dtitle').textContent='Kuplör: tek eleman, iki çıkış';
+    document.getElementById('dform').innerHTML=cplForm();
+    renderCplInfo();return;
+  }
+  if(s&&S.sel.part==='lo'){
+    dw.classList.add('open');
+    document.getElementById('dtitle').textContent='LO  ·  '+s.b.name;
+    document.getElementById('dform').innerHTML=loForm(s.b);
+    renderLoInfo(s.b);return;
+  }
+  if(!s){dw.classList.remove('open');return}
+  dw.classList.add('open');
+  document.getElementById('dtitle').textContent=s.b.name+'  ·  '+TYPELABEL[s.b.type];
+  document.getElementById('dform').innerHTML=formHTML(s.b);
+  renderDrawerInfo(s);
+}
+function closeDrawer(){S.sel=null;document.getElementById('drawer').classList.remove('open');update()}
+document.getElementById('dclose').addEventListener('click',closeDrawer);
+document.getElementById('dform').addEventListener('input',e=>{
+  const s=findSel();if(!s)return;const t=e.target,b=s.b;
+  if(t.dataset.arm!==undefined){b.arms[+t.dataset.arm]=t.checked?1:0;update();return}
+  if(t.dataset.att!==undefined){const v=parseFloat(t.value);if(!isNaN(v)){b.att[+t.dataset.att]=v;update()}return}
+  const k=t.dataset.k;if(!k)return;
+  if(t.type==='checkbox')b[k]=t.checked;
+  else if(t.tagName==='SELECT'||t.type==='text')b[k]=t.value;
+  else{const v=parseFloat(t.value);if(isNaN(v))return;b[k]=v}
+  if(b.type==='adc'||b.type==='drfm')adcSync(b);
+  if(k==='N')b.N=+b.N;
+  if(k==='auto')openDrawer();
+  if(k==='name')document.getElementById('dtitle').textContent=b.name+'  ·  '+TYPELABEL[b.type];
+  update();
+});
+document.getElementById('dform').addEventListener('click',e=>{
+  const btn=e.target.closest('button');if(!btn)return;const s=findSel();if(!s)return;
+  const{arr,i}=s,a=btn.dataset.a;
+  if(a==='del'){arr.splice(i,1);S.sel=null;openDrawer();update();return}
+  if(a==='up'&&i>0)[arr[i-1],arr[i]]=[arr[i],arr[i-1]];
+  if(a==='down'&&i<arr.length-1)[arr[i+1],arr[i]]=[arr[i],arr[i+1]];
+  update();
+});
+document.getElementById('dinfo').addEventListener('input',e=>{
+  const t=e.target;if(t.dataset.sp===undefined)return;const s=findSel();if(!s)return;
+  const[m,n]=t.dataset.sp.split(',').map(Number);const v=parseFloat(t.value);if(isNaN(v))return;
+  s.b.spur[m-1][n]=v;update();
+});
+function viewOfSel(){return S.sel.ch==='jam'?'jam':(S.sel.ch==='dr'?'dr':S.P.view)}
+function renderDrawerInfo(s){
+  if(S.sel&&S.sel.part==='lo'){renderLoInfo(s.b);return}
+  const view=viewOfSel(),A=ANALYSIS[view];
+  const chain=A.chain;
+  const idx=chain.findIndex(b=>b.id===s.b.id);
+  const el=document.getElementById('dinfo');if(idx<0){el.innerHTML='';return}
+  const c=A.cas.rows[idx],h=A.run.heads[idx],t=A.run.t1;
+  let html=`<hr><h3 style="margin:0 0 6px;font-size:13px">Bu blokta (${view==='dr'?'DR':'jammer'} zinciri)</h3><div class="kv">
+   <span>Giriş frekansı (f₀ yolu)</span><span>${f1(c.f)} GHz</span>
+   <span>G(f₀) / ΣG</span><span>${f1(c.g)} / ${f1(c.Gc)} dB</span>
+   <span>ΣNF çıkışta</span><span>${f1(c.NFc)} dB</span>
+   <span>En güçlü sinyal giriş → çıkış</span><span>${f1(t.pin[idx])} → ${f1(t.pout[idx])} dBm</span>
+   <span>P1dB marjı</span><span class="${h!==null&&h<0?'flag':''}">${h===null?'—':f1(h)+' dB'}</span>
+   <span>Limiting</span><span>${A.run.T.some(q=>q.lim[idx])?'evet':'hayır'}</span></div>`;
+  if(s.b.type==='fft'){const q=fftInfo(s.b);html+=`<h3 style="margin:12px 0 6px;font-size:13px">FFT kanalizör</h3><div class="kv"><span>Örnekleme (ADC)</span><span>${q.fs} GSPS</span><span>Bin genişliği (fs/N)</span><span>${q.bin.toFixed(3)} MHz</span><span>Pencere ENBW</span><span>${q.enbw}</span><span>Tespit BW (ENBW × bin)</span><span>${q.bw.toFixed(3)} MHz</span><span>DR anlık bandı kaç bin</span><span>${Math.round(q.bins)}</span><span>FFT işlem kazancı (10·log N)</span><span>${(10*Math.log10(s.b.N)).toFixed(1)} dB</span></div><p class="note">Hassasiyet bu tespit BW üzerinden hesaplanır (kTB). Büyük N dar bin demektir: MDS iyileşir, FFT süresi uzar ve anlık bant çok sayıda bine bölünür. Pencere ENBW'si gürültü bandını genişletir.</p>`;}
+  const rows=A.run.list.map(q=>({q,v:q.per[idx]})).filter(r=>isFinite(r.v));
+  if(rows.length){
+    html+=`<h3 style="margin:12px 0 6px;font-size:13px">Bu bloğun ürettiği ürünler (antene ind.)</h3><table><thead><tr><th>Ürün</th><th>f GHz</th><th>dBm</th></tr></thead><tbody>`+
+      rows.map(r=>`<tr><td>${r.q.name}</td><td>${f1(r.q.frf)}</td><td>${f1(r.v-r.q.total)}</td></tr>`).join('')+`</tbody></table>`;
+  }
+  if(s.b.type==='mixer'&&A.spur&&A.spur.b.id===s.b.id){
+    const sp=A.spur;
+    html+=`<h3 style="margin:12px 0 6px;font-size:13px">Spur matrisi (dBc, RF −10 dBm'de)</h3>
+     <p class="note">Örnek değerler. Kendi mikserinin spur tablosunu gir. m: RF harmoniği, n: LO harmoniği.</p>
+     <div class="scroll sp"><table><thead><tr><th>m \\ n</th>${[0,1,2,3,4,5].map(n=>`<th>${n}</th>`).join('')}</tr></thead><tbody>`+
+     [1,2,3,4,5].map(m=>`<tr><td>${m}</td>${[0,1,2,3,4,5].map(n=>`<td><input type="number" data-sp="${m},${n}" value="${s.b.spur[m-1][n]}"></td>`).join('')}</tr>`).join('')+`</tbody></table></div>`;
+  }
+  el.innerHTML=html;
+}
+
+/* ================= sonuç panelleri ================= */
+const f1=x=>(x===null||x===undefined||!isFinite(x))?'—':x.toFixed(1);
+let ANALYSIS={};
+function cardHTML(title,A){
+  const worst=A.run.list.filter(q=>q.inband).reduce((a,q)=>q.ref>a.ref?q:a,{ref:-Infinity,name:'—'});
+  const vis=worst.ref>A.MDSeff;
+  const cmp=A.run.heads.some(h=>h!==null&&h<0),lim=A.run.T.some(t=>t.lim.some(Boolean));
+  const nhit=A.spur?A.spur.hits.filter(h=>h.ref>A.MDSeff).length:0;
+  return`<div class="card"><h3>${title}</h3><div class="kv">
+    <span>Kazanç (f₀)</span><span>${f1(A.cas.G)} dB</span>
+    <span>Zincir NF (f₀)</span><span>${f1(A.cas.NF)} dB</span>
+    <span>MDS / etkin MDS</span><span>${f1(A.MDS)} / ${f1(A.MDSeff)} dBm</span>
+    <span>IIP3 / IIP2 (anten ref.)</span><span>${f1(A.cas.IIP3)} / ${f1(A.cas.IIP2)} dBm</span>
+    <span>SFDR3 / SFDR2</span><span>${f1(A.sfdr3)} / ${f1(A.sfdr2)} dB</span>
+    <span>Sistem SFDR (min SFDR2, SFDR3)</span><span>${f1(Math.min(A.sfdr2,A.sfdr3))} dB</span>
+    <span>Sıkışmasız DR</span><span>${A.DR===null?'—':f1(A.DR)+' dB'}</span>
+    ${A.adc?`<span>DR (ADC tam ölçeğe kadar)</span><span>${f1(A.adc.drAdc)} dB</span>
+    <span>ADC'nin NF'e katkısı</span><span>+${A.adc.dNF.toFixed(2)} dB</span>`:''}
+    <span>En kötü bant içi ürün</span><span>${worst.name}: ${f1(worst.ref)} dBm</span>
+    <span>Marj (MDS − ürün)</span><span>${f1(A.MDSeff-worst.ref)} dB</span>
+    ${A.spur?`<span>Mikser spur isabeti (>MDS)</span><span>${nhit}</span>`:''}
+    </div><div style="margin-top:8px">
+    ${worst.ref===-Infinity?'<span class="badge good">Bant içinde ürün yok</span>':(vis?'<span class="badge bad">Hayalet GÖRÜNÜR</span>':'<span class="badge good">Ürünler eşiğin altında</span>')}
+    ${cmp?'<span class="badge bad">Sıkışma</span>':''}${lim?'<span class="badge warn">Limiter aktif</span>':''}${nhit?'<span class="badge bad">Spur isabeti</span>':''}</div></div>`;
+}
+function renderSeg(){
+  document.getElementById('seg').innerHTML=`<button data-v="dr" class="${S.P.view==='dr'?'on':''}">DR kolu detayı</button><button data-v="jam" class="${S.P.view==='jam'?'on':''}">Jammer kolu detayı</button>`;
+}
+document.getElementById('seg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.P.view=b.dataset.v;renderSeg();update()});
+const JSRC=[['rep','Repeater'],['drfm','DRFM'],['no','Noise oscillator']];
+function renderJseg(){
+  document.getElementById('jseg').innerHTML='<span class="note" style="align-self:center;padding:0 10px">Jammer kaynağı:</span>'+JSRC.map(s=>`<button data-j="${s[0]}" class="${S.P.jsrc===s[0]?'on':''}">${s[1]}</button>`).join('');
+}
+document.getElementById('jseg').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b||!b.dataset.j||b.dataset.j===S.P.jsrc)return;
+  S.jstore[S.P.jsrc]=S.jam;
+  const m=b.dataset.j;S.jam=S.jstore[m]||jamTemplate(m);S.jstore[m]=null;
+  S.P.jsrc=m;S.sel=null;closeDrawer&&closeDrawer();renderJseg();update();
+});
+/* DRFM ve NO analizi */
+let JD=null;
+function jamExtra(){
+  const P=S.P,I=S.iso,src=P.jsrc;JD=null;
+  if(src==='rep')return;
+  const chain=chainOf('jam');
+  const t=tone(chain,P,P.f0,src==='drfm'?I.pr:-60);
+  if(src==='no'){JD={ptx:t.end,t};return}
+  const ai=chain.findIndex(b=>b.en&&b.type==='drfm');
+  const gb=ai>=0?gainsFor(chain,P,P.f0).slice(0,ai).reduce((a,b)=>a+b,0):0;
+  const b=ai>=0?chain[ai]:null;
+  let mn=Infinity,fm=BLO,isoMin=0;
+  LOOP.pts.forEach(p=>{const iso=I.m[I.tx][I.rx]+p.off+I.gate-(+S.P.gtx||0)-(+S.P.grx||0),m=I.pr-(t.end-iso);if(m<mn){mn=m;fm=p.f;isoMin=iso}});
+  JD={mn,fm,ptx:t.end,isoMin,gb,b,adcLvl:t.end-isoMin+gb,head:b?b.pfs-(t.end-isoMin+gb):null,
+      rxPr:I.pr+gb};
+}
+function renderJam(){
+  const el=document.getElementById('looppanel'),I=S.iso,src=S.P.jsrc;
+  if(src==='rep'){renderLoop();return}
+  if(src==='drfm'){
+    const J=JD;
+    if(!J||!J.b){el.innerHTML='<h3>DRFM</h3><p class="note">Zincirde devrede DRFM çekirdeği yok.</p>';return}
+    const ok=J.mn>=I.req,satOk=J.head>=6;
+    const lat=J.b.lat;
+    el.innerHTML=`<h3>DRFM: kendi çıkışını geri alma (S/J) ve ADC doyması</h3>
+     <div class="kv"><span>Aktif kanal</span><span>${ANT[I.rx]} (RX) ← ${ANT[I.tx]} (TX)</span>
+     <span>TX çıkış gücü (MPM + kablo sonrası, antene)</span><span>${f1(J.ptx)} dBm</span>
+     <span>Etkin izolasyon (+ zaman paylaşımı ${I.gate} dB)</span><span>${f1(J.isoMin)} dB @ ${J.fm.toFixed(2)} GHz</span>
+     <span>Kendi sinyali, RX girişinde</span><span>${f1(J.ptx-J.isoMin)} dBm</span>
+     <span>Radar sinyali, RX girişinde</span><span>${f1(I.pr)} dBm</span>
+     <span>Radar / kendi sinyali (S/J)</span><span class="${ok?'ok':'flag'}">${f1(J.mn)} dB (istenen ${I.req})</span>
+     <span>ADC öncesi kazanç</span><span>${f1(J.gb)} dB</span>
+     <span>Kendi sinyali, ADC girişinde</span><span>${f1(J.adcLvl)} dBm</span>
+     <span>ADC tam ölçeğe marj (kendi sinyaliyle)</span><span class="${satOk?'ok':'flag'}">${f1(J.head)} dB</span>
+     <span>Radar, ADC girişinde</span><span>${f1(J.rxPr+0)} dBm</span>
+     <span>Bellek gecikmesi</span><span>${lat} ns (≈ ${(lat*0.15).toFixed(1)} m menzil ofseti)</span></div>
+     <div style="margin:8px 0">${!ok?'<span class="badge bad">Kendi çıkışı radar sinyalini bastırıyor</span>':'<span class="badge good">S/J marjı yeterli</span>'} ${satOk?'':'<span class="badge bad">ADC doyuyor</span>'}</div>
+     <p class="note">Repeater'da sorun kazanç &lt; izolasyon iken, DRFM'de kazanç dijital olarak ayarlanır ve salınım olmaz. Asıl sorun, 40–60 dBm'lik çıkışın izolasyonla geri gelip radar sinyalini bastırması ve ADC'yi doyurmasıdır. Çözüm: izolasyon, kimi zaman zaman paylaşımı (aktarırken dinleme kapalı, dinlerken verme kapalı: ek bastırma buraya girilir), RX kısımda band bazlı filtre ve ADC öncesi attenuator/AGC. DRFM çıkış modu "maksimum güç" ise TX gücü giriş seviyesinden bağımsızdır.</p>`;
+    return;
+  }
+  const J=JD,chain=chainOf('jam'),A=ANALYSIS.jam;
+  const mi=chain.map((b,i)=>b.en&&b.type==='amp'?i:-1).filter(i=>i>=0).pop();
+  const mpm=mi>=0?chain[mi]:null,head=mi>=0?A.run.heads[mi]:null;
+  const src0=chain.find(b=>b.type==='src'&&b.en);
+  const dens=src0?src0.pout-10*Math.log10(src0.bn):null;
+  el.innerHTML=`<h3>Noise oscillator: güç bütçesi (RX ve geri besleme yok)</h3>
+   <div class="kv"><span>Kaynak çıkışı</span><span>${src0?f1(src0.pout)+' dBm / '+src0.bn+' MHz':'—'}</span>
+   <span>Spektral yoğunluk (kaynak)</span><span>${dens===null?'—':f1(dens)+' dBm/MHz'}</span>
+   <span>Zincir kazancı (kaynaktan antene)</span><span>${f1(A.cas.G)} dB</span>
+   <span>TX çıkış gücü (anten girişinde)</span><span>${f1(J.ptx)} dBm</span>
+   <span>TX spektral yoğunluk</span><span>${dens===null?'—':f1(dens+A.cas.G)+' dBm/MHz'}</span>
+   <span>${mpm?mpm.name:'son güç katı'} sıkışmaya marj</span><span class="${head!==null&&head<0?'flag':''}">${head===null?'—':f1(head)+' dB'}</span></div>
+   <p class="note">NO zincirinde döngü yok: izolasyon kararlılığı etkilemez. Burada gürültü seviyesi, bant yoğunluğu (jamming gücü, J/S hesabının girdisi) ve güç katının sıkışması önemlidir. Sıkışan MPM çıkışta harmonik ve bant dışı yayın üretir. Kazanç sabit olmadığı için NO'da çıkış, güç kademesinin doyumuna göre ayarlanır.</p>`;
+}
+
+function renderGainStep(A){
+  const el=document.getElementById('gainstep');const chain=A.chain,P=S.P;
+  const att=chain.find(b=>b.type==='atten'&&b.en);
+  if(!att){el.innerHTML='<h3>Gain-step testi</h3><p class="note">Bu zincirde devrede bir adım attenuator yok.</p>';return}
+  const off=prods(chain,P,Pref(),false),on=prods(chain,P,Pref(),true);
+  const d1=off.t1.end-on.t1.end;
+  const idx=chain.indexOf(att),fa=chain.findIndex(b=>b.type==='amp'&&b.en);
+  const where=(fa<0||idx<fa)?'ilk aktif katın <b>önünde</b>':'ilk aktif katın <b>arkasında</b>';
+  const pairs=off.list.map((a,i)=>({a,b:on.list[i]})).filter(z=>isFinite(z.a.tot)&&isFinite(z.b.tot));
+  const hd2=pairs.find(z=>z.a.kind==='hd2');const d2=hd2?hd2.a.tot-hd2.b.tot:NaN;
+  const verdict=(isFinite(d2)&&d2>1.6*d1)?'<span class="ok">Harmonik ayırt edilir (eğim ≈ 2×)</span>':'<span class="flag">Harmonik ayırt edilemez (eğim ≈ 1×)</span>';
+  el.innerHTML=`<h3>Gain-step testi (${att.att} dB adım, attenuator ${where})</h3><div class="kv">
+   <span>Asıl sinyal düşüşü (çıkış)</span><span>${f1(d1)} dB</span>
+   ${pairs.map(z=>`<span>${z.a.name}</span><span>${f1(z.a.tot-z.b.tot)} dB</span>`).join('')}</div>
+   <p class="note">${verdict}. Gerçek sinyal adım kadar, n. dereceden ürün n katı düşer (IM3 ve HD3: 3×, HD2 ve IM2: 2×). Attenuator ürünü üreten kattan sonra gelirse hepsi aynı kadar düşer ve test işe yaramaz.</p>`;
+}
+
+function renderChart(A){
+  const W=680,H=300,L=46,R=14,T=12,Bm=34,x0=-90,x1=20,y0=-130,y1=20;
+  const X=v=>L+(v-x0)/(x1-x0)*(W-L-R),Y=v=>T+(1-(v-y0)/(y1-y0))*(H-T-Bm);
+  const clip=v=>Math.max(y0,Math.min(y1,v));
+  const path=(key,col,dash)=>{let d='',pen=false;A.sweep.forEach(s=>{const v=s[key];if(!isFinite(v)){pen=false;return}
+    d+=(pen?'L':'M')+X(s.x).toFixed(1)+' '+Y(clip(v)).toFixed(1);pen=true});
+    return d?`<path d="${d}" fill="none" stroke="${col}" stroke-width="2" ${dash?'stroke-dasharray="5 4"':''}/>`:''};
+  let g='';
+  for(let v=-130;v<=20;v+=30)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+  for(let v=-90;v<=20;v+=20)g+=`<line y1="${T}" y2="${H-Bm}" x1="${X(v)}" x2="${X(v)}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${X(v)}" y="${H-Bm+14}" text-anchor="middle">${v}</text>`;
+  const vl=(v,col,txt,dy)=>v===null?'':`<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H-Bm}" stroke="${col}" stroke-width="1.5" stroke-dasharray="4 3"/><text x="${X(v)+3}" y="${T+dy}" style="fill:${col}">${txt}</text>`;
+  document.getElementById('chart').innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Ürün seviyeleri, giriş gücüne karşı">
+   ${g}<text x="${(L+W-R)/2}" y="${H-4}" text-anchor="middle">en güçlü sinyalin gücü, anten girişi (dBm)</text>
+   <text transform="translate(12 ${(T+H-Bm)/2}) rotate(-90)" text-anchor="middle">antene indirgenmiş seviye (dBm)</text>
+   ${path('hd2','#d9534a')}${path('hd3','#e0932b')}${path('im3','#2a9d8f')}${path('im2','#7b61c9',true)}${path('m','var(--ink)',true)}
+   ${vl(Pref(),'var(--accent)','seçili',12)}${vl(A.pLim,'#8a5cc4','limiter',26)}${vl(A.pCmp,'#c4342b','sıkışma',40)}${vl(A.pGh,'#d9534a','hayalet',54)}</svg>`;
+  document.getElementById('chartnote').innerHTML=
+    `Hayalet başlangıcı: <b>${A.pGh===null?'taramada yok':A.pGh+' dBm ('+A.ghName+')'}</b> · sıkışma: <b>${A.pCmp===null?'yok':A.pCmp+' dBm'}</b> · limiter: <b>${A.pLim===null?'yok':A.pLim+' dBm'}</b>. İki ton birlikte taranır (f₂ gücü aynı farkla kayar). Sıkışmadan önce ürün çıkıyorsa SFDR &lt; DR demektir.`;
+}
+function renderProds(A){
+  const rows=A.run.list.map(q=>{const vis=q.inband&&q.ref>A.MDSeff;
+    return`<tr><td>${q.name}</td><td>${f1(q.frf)}</td><td>${q.inband?'<span class="ok">evet</span>':'hayır'}</td><td>${f1(q.ref)}</td><td class="${vis?'flag':''}">${q.inband?f1(A.MDSeff-q.ref):'—'}</td><td>${vis?'<span class="flag">GÖRÜNÜR</span>':'—'}</td></tr>`}).join('');
+  document.getElementById('prodtbl').innerHTML=`<table><thead><tr><th>Ürün</th><th>f GHz</th><th>Bant içi</th><th>Seviye dBm</th><th>Marj dB</th><th>Durum</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function renderSpur(A){
+  const el=document.getElementById('spurpanel');const sp=A.spur;
+  if(!sp){el.innerHTML='<h3>Mikser spur tablosu</h3><p class="note">Bu zincirde devrede bir mikser yok. Zincire "Mikser (ayarlı LO)" bloğu ekle.</p>';return}
+  const P=S.P;
+  const win=sp.win.map(w=>`<tr><td>${w.m}</td><td>${w.nn}</td><td>${w.m+w.nn}</td><td>${w.fr.toFixed(2)} ± ${w.half.toFixed(2)}</td><td>${w.tag?w.tag:f1(w.sup)}</td></tr>`).join('');
+  const hits=sp.hits.length?sp.hits.map(h=>`<tr><td>${h.tone} (${h.f} GHz)</td><td>${h.m}·RF − ${h.nn}·LO</td><td>${f1(h.ifv)}</td><td>${f1(h.Pm)}</td><td>${f1(h.sup)}</td><td class="${h.ref>A.MDSeff?'flag':''}">${f1(h.ref)}</td><td>${h.ref>A.MDSeff?'<span class="flag">GÖRÜNÜR</span>':'—'}</td></tr>`).join(''):'<tr><td colspan="7" style="text-align:left">Girilen sinyaller IF bandına spur düşürmüyor.</td></tr>';
+  el.innerHTML=`<h3>Mikser spur tablosu — LO ${sp.LO.toFixed(2)} GHz, IF ${sp.IFc} ± ${(P.bwi/2).toFixed(2)} GHz, ${sp.b.lo.side==='low'?'düşük':'yüksek'} taraf</h3>
+   <p class="note" style="margin:0 0 6px"><b>Girilen sinyaller için isabetler</b> (mikser girişindeki seviyeye göre; antene indirgenmiş seviye, spur matrisinden):</p>
+   <div class="scroll"><table><thead><tr><th>Sinyal</th><th>Ürün</th><th>IF GHz</th><th>Mikser girişi dBm</th><th>Bastırma dBc</th><th>Antene ind. dBm</th><th>Durum</th></tr></thead><tbody>${hits}</tbody></table></div>
+   <p class="note" style="margin:10px 0 6px"><b>Spur penceresi</b>: IF bandına düşen RF frekansları (seçili bant). Bu aralıklardaki güçlü bir sinyal spur üretir; filtre/filter bank ile bunlar engellenmelidir.</p>
+   <div class="scroll"><table><thead><tr><th>m (RF)</th><th>n (LO)</th><th>Derece</th><th>RF frekansı GHz</th><th>Bastırma dBc</th></tr></thead><tbody>${win}</tbody></table></div>
+   <p class="note">Bastırma: RF −10 dBm'de; m. RF harmoniği (m−1) dB/dB daha hızlı artar. Matris örnek değerlerdir (bloğu açıp kendi tablonla değiştir).</p>`;
+}
+function renderTable(A){
+  document.querySelectorAll('.tblname').forEach(e=>e.textContent=S.P.view==='dr'?'DR kolu':'Jammer kolu');
+  const rows=A.chain.map((b,i)=>{
+    const c=A.cas.rows[i],t=A.run.t1,h=A.run.heads[i];
+    const p2=A.run.list[0]?A.run.list[0].per[i]:-Infinity;
+    return`<tr><td>${b.name}${b.en?'':' (bypass)'}</td><td>${f1(c.f)}</td><td>${f1(c.g)}</td><td>${f1(c.Gc)}</td><td>${f1(c.NFc)}</td><td>${f1(t.pin[i])}</td><td>${f1(t.pout[i])}${t.lim[i]?' ⚑':''}</td><td class="${h!==null&&h<0?'flag':''}">${h===null?'—':f1(h)}</td></tr>`}).join('');
+  document.getElementById('table').innerHTML=`<table><thead><tr><th>Blok</th><th>f₀ yolu GHz</th><th>G(f₀) dB</th><th>ΣG dB</th><th>ΣNF dB</th><th>güçlü sinyal giriş dBm</th><th>güçlü sinyal çıkış dBm</th><th>P1dB marjı dB</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/* ================= repeater döngü kararlılığı ================= */
+let LOOP=null;
+function armOf(f){const i=ARMS.findIndex(a=>f>=a[0]&&f<a[1]);return i<0?ARMS.length-1:i}
+function loopAnalysis(){
+  const chain=chainOf('jam'),P=S.P,I=S.iso,pts=[];
+  for(let k=0;k<=240;k++){
+    const f=BLO+k*(BHI-BLO)/240;tuneF=f;
+    const G=gainsFor(chain,P,f).reduce((a,b)=>a+b,0);tuneF=null;
+    pts.push({f,G,Gw:G+I.drift+I.ripple+(+P.gtx||0)+(+P.grx||0),off:I.off[armOf(f)]});
+  }
+  const margin=(tx,rx)=>{let mn=Infinity,fm=BLO;pts.forEach(p=>{const m=I.m[tx][rx]+p.off-p.Gw;if(m<mn){mn=m;fm=p.f}});return{mn,fm}};
+  const mat=I.m.map((r,tx)=>r.map((_,rx)=>margin(tx,rx)));
+  return{pts,mat,act:mat[I.tx][I.rx]};
+}
+function isoForm(){
+  const I=S.iso,n=(k,v,st)=>`<input type="number" step="${st||1}" data-iso="${k}" value="${v}">`;
+  return`<p class="note">Satır: TX anteni, sütun: RX anteni. Değer, o TX çıkışından o RX girişine olan izolasyondur (dB).</p>
+   <div class="scroll sp"><table><thead><tr><th>TX \\ RX</th>${ANT.map(a=>`<th>${a}</th>`).join('')}</tr></thead><tbody>
+   ${I.m.map((r,i)=>`<tr><td>${ANT[i]}</td>${r.map((v,j)=>`<td>${n('m,'+i+','+j,v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+   <p class="note" style="margin-top:10px">Banda göre izolasyon sapması (dB). Platform yansımaları ve anten rezonansları bazı bantlarda izolasyonu düşürür.</p>
+   <div class="grid">${ARMS.map((a,i)=>`<label>${a[0]}–${a[1]} GHz${n('off,'+i,I.off[i],0.5)}</label>`).join('')}</div>
+   <hr><div class="grid">
+   <label>Aktif kanal: RX anteni<select data-iso="rx">${ANT.map((a,i)=>`<option value="${i}" ${I.rx===i?'selected':''}>${a}</option>`).join('')}</select></label>
+   <label>Aktif kanal: TX anteni<select data-iso="tx">${ANT.map((a,i)=>`<option value="${i}" ${I.tx===i?'selected':''}>${a}</option>`).join('')}</select></label>
+   <label>Sıcaklıkla kazanç artışı (dB)${n('drift',I.drift,0.5)}</label>
+   <label>Kazanç dalgalanması (dB)${n('ripple',I.ripple,0.5)}</label>
+   <label>İstenen marj (dB): repeater kararlılığı / DRFM S/J${n('req',I.req,1)}</label>
+   <label>Radar sinyali, jammer RX girişinde (dBm) [DRFM]${n('pr',I.pr,1)}</label>
+   <label>Zaman paylaşımı ek bastırma (dB) [DRFM]${n('gate',I.gate,1)}</label></div>`;
+}
+document.getElementById('dform').addEventListener('input',e=>{
+  const t=e.target,k=t.dataset.iso;if(k===undefined)return;
+  const I=S.iso,v=parseFloat(t.value);if(isNaN(v))return;
+  const p=k.split(',');
+  if(p[0]==='m')I.m[+p[1]][+p[2]]=v;
+  else if(p[0]==='off')I.off[+p[1]]=v;
+  else I[k]=v;
+  update();
+});
+document.getElementById('looppanel').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='snapsave'){
+    const I=S.iso;
+    S.snap={label:'kaydedilen tasarım',m:LOOP.pts.map(p=>I.m[I.tx][I.rx]+p.off-p.Gw)};
+    update();
+  }
+  if(b.id==='snapclear'){S.snap=null;update()}
+});
+function marginCls(m){return m<0?'flag':(m<S.iso.req?'':'ok')}
+function renderIsoInfo(){
+  const I=S.iso,L=LOOP,el=document.getElementById('dinfo');
+  el.innerHTML=`<hr><h3 style="margin:0 0 6px;font-size:13px">Kanal seçimine göre en kötü marj (dB)</h3>
+   <div class="scroll"><table><thead><tr><th>TX \\ RX</th>${ANT.map(a=>`<th>${a}</th>`).join('')}</tr></thead><tbody>
+   ${L.mat.map((r,i)=>`<tr><td>${ANT[i]}</td>${r.map(c=>`<td class="${marginCls(c.mn)}">${c.mn.toFixed(1)}<br><span class="note">${c.fm.toFixed(2)} GHz</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+   <p class="note">Marj = izolasyon − (zincir kazancı + sıcaklık artışı + dalgalanma). Bir RX anteninin aldığı sinyal hangi TX antenine yönlendirilirse o TX→RX izolasyonu döngüyü kapatır.</p>`;
+}
+function renderLoop(){
+  const L=LOOP,I=S.iso,el=document.getElementById('looppanel');
+  const a=L.act,ok=a.mn>=I.req;
+  const peak=a.mn>0?-20*Math.log10(1-Math.pow(10,-a.mn/20)):Infinity;
+  const W=680,H=250,Lm=46,R=14,T=12,Bm=32,y0=30,y1=110;
+  const X=f=>Lm+(f-BLO)/(BHI-BLO)*(W-Lm-R),Y=v=>T+(1-(Math.max(y0,Math.min(y1,v))-y0)/(y1-y0))*(H-T-Bm);
+  const isoV=p=>I.m[I.tx][I.rx]+p.off;
+  const pth=(fn)=>L.pts.map((p,i)=>(i?'L':'M')+X(p.f).toFixed(1)+' '+Y(fn(p)).toFixed(1)).join('');
+  let bad='',run=null;
+  L.pts.forEach((p,i)=>{const m=isoV(p)-p.Gw<I.req;
+    if(m&&run===null)run=p.f;
+    if((!m||i===L.pts.length-1)&&run!==null){bad+=`<rect x="${X(run)}" y="${T}" width="${Math.max(2,X(p.f)-X(run))}" height="${H-T-Bm}" fill="rgba(196,52,43,.15)"/>`;run=null}});
+  let g='';
+  for(let v=30;v<=110;v+=20)g+=`<line x1="${Lm}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${Lm-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+  bandTicks().forEach(f=>{g+=`<line y1="${T}" y2="${H-Bm}" x1="${X(f)}" x2="${X(f)}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${X(f)}" y="${H-Bm+14}" text-anchor="middle">${f}</text>`});
+  const svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Zincir kazancı ve izolasyon, frekansa karşı">${g}${bad}
+   <path d="${pth(p=>p.G)}" fill="none" stroke="#d9534a" stroke-width="1.5" stroke-dasharray="4 3"/>
+   <path d="${pth(p=>p.Gw)}" fill="none" stroke="#d9534a" stroke-width="2.2"/>
+   <path d="${pth(p=>isoV(p))}" fill="none" stroke="#2a9d8f" stroke-width="2.2"/>
+   <path d="${pth(p=>isoV(p)-I.req)}" fill="none" stroke="#2a9d8f" stroke-width="1.5" stroke-dasharray="5 4"/>
+   <circle cx="${X(a.fm)}" cy="${Y(isoV({off:I.off[armOf(a.fm)]})-0)}" r="4" fill="var(--ink)"/>
+   <text x="${(Lm+W-R)/2}" y="${H-4}" text-anchor="middle">frekans (GHz)</text>
+   <text transform="translate(12 ${(T+H-Bm)/2}) rotate(-90)" text-anchor="middle">dB</text></svg>`;
+  /* marj eğrisi + referans */
+  const mv=p=>isoV(p)-p.Gw,m0=-20,m1=40;
+  const YM=v=>T+(1-(Math.max(m0,Math.min(m1,v))-m0)/(m1-m0))*(H-T-Bm);
+  const mp=(fn)=>L.pts.map((p,i)=>(i?'L':'M')+X(p.f).toFixed(1)+' '+YM(fn(p,i)).toFixed(1)).join('');
+  let mg='';
+  for(let v=-20;v<=40;v+=20)mg+=`<line x1="${Lm}" x2="${W-R}" y1="${YM(v)}" y2="${YM(v)}" stroke="var(--line)"/><text x="${Lm-6}" y="${YM(v)+4}" text-anchor="end">${v}</text>`;
+  bandTicks().forEach(f=>{mg+=`<text x="${X(f)}" y="${H-Bm+14}" text-anchor="middle">${f}</text><line y1="${T}" y2="${H-Bm}" x1="${X(f)}" x2="${X(f)}" stroke="var(--line)" stroke-dasharray="2 4"/>`});
+  const snap=S.snap&&S.snap.m&&S.snap.m.length===L.pts.length?S.snap:null;
+  const msvg=`<h3 style="margin:14px 0 4px;font-size:13px">Kararlılık marjı (dB) = izolasyon − en kötü durum kazancı</h3>
+   <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Marj, frekansa karşı">${mg}
+   <line x1="${Lm}" x2="${W-R}" y1="${YM(I.req)}" y2="${YM(I.req)}" stroke="var(--good)" stroke-dasharray="5 4"/><text x="${W-R-4}" y="${YM(I.req)-4}" text-anchor="end" style="fill:var(--good)">istenen ${I.req} dB</text>
+   <line x1="${Lm}" x2="${W-R}" y1="${YM(0)}" y2="${YM(0)}" stroke="var(--bad)" stroke-dasharray="2 3"/>
+   ${snap?`<path d="${mp((p,i)=>snap.m[i])}" fill="none" stroke="var(--mute)" stroke-width="2" stroke-dasharray="6 4"/>`:''}
+   <path d="${mp(p=>mv(p))}" fill="none" stroke="var(--accent)" stroke-width="2.4"/>
+   <text x="${(Lm+W-R)/2}" y="${H-4}" text-anchor="middle">frekans (GHz)</text></svg>
+   <div class="legend"><span><i style="background:var(--accent)"></i>şimdiki tasarım</span>${snap?`<span><i style="background:var(--mute)"></i>referans: ${snap.label}</span>`:''}<span><i style="background:var(--good)"></i>istenen marj</span></div>
+   <div class="acts"><button id="snapsave">Bu durumu referans (eski tasarım) olarak kaydet</button>${snap?'<button id="snapclear">Referansı sil</button>':''}</div>`;
+  el.innerHTML=`<h3>Repeater döngü kararlılığı (jammer çıkışı → girişe izolasyonla geri besleme)</h3>
+   <div class="kv"><span>Aktif kanal</span><span>${ANT[I.rx]} (RX) → ${ANT[I.tx]} (TX)</span>
+   <span>Zincir kazancı, en kötü frekansta (nominal)</span><span>${f1(L.pts[Math.round((a.fm-BLO)/((BHI-BLO)/240))].G)} dB</span>
+   <span>En kötü durum kazancı (+${I.drift} sıcaklık, +${I.ripple} dalgalanma)</span><span>${f1(L.pts[Math.round((a.fm-BLO)/((BHI-BLO)/240))].Gw)} dB</span>
+   <span>İzolasyon, o frekansta</span><span>${f1(I.m[I.tx][I.rx]+I.off[armOf(a.fm)])} dB</span>
+   <span>En kötü marj</span><span class="${marginCls(a.mn)}">${f1(a.mn)} dB @ ${a.fm.toFixed(2)} GHz</span>
+   <span>İstenen marj</span><span>${I.req} dB</span>
+   <span>Kapalı döngü tepe yükselmesi</span><span>${isFinite(peak)?'+'+peak.toFixed(1)+' dB':'KARARSIZ'}</span></div>
+   <div style="margin:8px 0">${a.mn<0?'<span class="badge bad">Salınım riski</span>':(ok?'<span class="badge good">Marj yeterli</span>':'<span class="badge warn">Marj yetersiz</span>')}</div>
+   ${svg}
+   <div class="legend"><span><i style="background:#d9534a"></i>en kötü durum kazancı</span><span><i style="background:#d9534a;opacity:.5"></i>nominal kazanç</span><span><i style="background:#2a9d8f"></i>izolasyon</span><span><i style="background:#2a9d8f;opacity:.5"></i>izolasyon − istenen marj</span></div>
+   ${msvg}
+   <p class="note">Kırmızı bölge marjın yetmediği frekanslar. Çizilen kazanç, RX anten girişinden TX anten çıkışına tüm zincirdir (kuplör, filter bank, LNA, kanal, sürücü, MPM). İzolasyon matrisini ve bant sapmalarını şemadaki "TX→RX izolasyon" kutusuna tıklayarak gir. Küçük sinyal kazancı kullanılır: salınım gürültüden başladığı için TWT doyması bu hesaba girmez.</p>`;
+}
+
+function renderAdc(A){
+  const el=document.getElementById('adcpanel'),a=A.adc;
+  if(!a){el.innerHTML='<h3>ADC ve sistem sonucu</h3><p class="note">Seçili zincirde devrede bir ADC yok. DR kolunun sonuna "ADC" bloğu ekle.</p>';return}
+  const good=a.margin>=10,mid=a.margin>=6;
+  const spurOk=a.spurRef<A.MDS;
+  el.innerHTML=`<h3>ADC ve sistem sonucu (${S.P.view==='dr'?'DR kolu':'jammer kolu'})</h3>
+   <div class="cards" style="margin:0">
+   <div class="card"><h3>Sonuç</h3><div class="kv">
+     <span>Hassasiyet (MDS)</span><span style="font-size:15px">${f1(A.MDS)} dBm</span>
+     <span>Zincir NF (ADC dahil)</span><span>${f1(A.cas.NF)} dB</span>
+     <span>Sistem SFDR (min SFDR2, SFDR3)</span><span>${f1(Math.min(A.sfdr2,A.sfdr3))} dB</span>
+     <span>DR (ADC tam ölçeğe kadar)</span><span>${f1(a.drAdc)} dB</span>
+     <span>Sıkışmasız DR (tüm zincir)</span><span>${A.DR===null?'—':f1(A.DR)+' dB'}</span>
+     <span>ADC tam ölçek, antene ind.</span><span>${f1(a.fsRef)} dBm</span></div></div>
+   <div class="card"><h3>ADC kalitesi</h3><div class="kv">
+     <span>IF frekansı / Nyquist bölgesi</span><span>${f1(a.fin)} GHz / ${a.nyq}</span>
+     <span>SNR jitter (${a.b.jit} fs)</span><span>${f1(a.sjit)} dBFS</span>
+     <span>SNR toplam</span><span>${f1(a.stot)} dBFS</span>
+     <span>ENOB</span><span>${a.enob.toFixed(1)} bit</span>
+     <span>ADC gürültüsü (tespit BW'de)</span><span>${f1(a.nB)} dBm</span>
+     <span>Zincir gürültüsü, ADC girişinde</span><span>${f1(a.nChain)} dBm</span>
+     <span>Zincir − ADC gürültüsü</span><span>${f1(a.margin)} dB</span></div>
+     <div style="margin-top:8px">${good?'<span class="badge good">ADC gürültüsü yeterince aşağıda</span>':(mid?'<span class="badge warn">ADC gürültüsü NF\'i etkiliyor</span>':'<span class="badge bad">ADC baskın: ADC öncesi kazancı artır</span>')}</div></div>
+   <div class="card"><h3>Seviye ve spur</h3><div class="kv">
+     <span>ADC girişi, tüm sinyallerin toplamı</span><span>${f1(a.level)} dBm</span>
+     <span>Tam ölçeğe marj</span><span class="${a.head!==null&&a.head<0?'flag':''}">${f1(a.head)} dB</span>
+     <span>ADC öncesi kazanç</span><span>${f1(a.Gb)} dB</span>
+     <span>ADC sabit spur, antene ind.</span><span>${f1(a.spurRef)} dBm</span>
+     <span>Spur marjı (MDS − spur)</span><span class="${spurOk?'ok':'flag'}">${f1(A.MDS-a.spurRef)} dB</span></div>
+     <div style="margin-top:8px">${spurOk?'<span class="badge good">Sabit spur MDS altında</span>':'<span class="badge bad">Sabit spur MDS üstünde (kazancı artır)</span>'}</div></div></div>
+   <p class="note">ADC'nin gürültüsü Nyquist bandı (fs/2) boyunca dağılır, tespit BW'sinde 10·log(fs/2B) kadar düşer. ADC gürültüsü zincir gürültüsünün en az 10 dB altında kalmalı, aksi halde NF bozulur; ADC öncesi kazancı artırınca da tam ölçeğe marj azalır. Bu iki sınır arasındaki aralık kazanç dağılımının penceresidir.</p>`;
+}
+function update(){
+  syncB();
+  ANALYSIS={dr:analyse('dr'),jam:analyse('jam')};
+  LOOP=loopAnalysis();jamExtra();
+  const A=ANALYSIS[S.P.view];
+  renderDiagram(ANALYSIS.dr,ANALYSIS.jam);
+  document.getElementById('cards').innerHTML=cardHTML('DR kolu',ANALYSIS.dr)+cardHTML('Jammer kolu',ANALYSIS.jam);
+  renderAdc(A);renderJam();renderGainStep(A);renderChart(A);renderProds(A);renderSpur(A);renderTable(A);
+  if(S.sel&&S.sel.ch==='iso')renderIsoInfo();
+  else if(S.sel&&S.sel.ch==='cpl')renderCplInfo();
+  else if(S.sel){const s=findSel();if(s)renderDrawerInfo(s)}
+  try{window.claude?.hot?.snapshot(()=>JSON.parse(JSON.stringify(S)))}catch(e){}
+  try{localStorage.setItem('rxcascade5',JSON.stringify(S))}catch(e){}
+}
+function valid(t){return t&&t.ver===5&&[].concat(t.common||[],t.dr||[],t.jam||[]).every(b=>b.type!=='mixer'||b.lo)&&t.jstore&&t.cpl&&t.P&&t.common&&t.dr&&t.jam&&t.iso&&t.iso.m&&t.sigs&&[].concat(t.common,t.dr,t.jam).every(b=>b.type!=='mixer'||b.spur)}
+function start(d){
+  if(valid(d))S=d;
+  else{try{const t=JSON.parse(localStorage.getItem('rxcascade5')||'null');if(valid(t))S=t}catch(e){}}
+  if(S.P.P0===undefined)S.P.P0=-70;
+  if(S.P.gtx===undefined)S.P.gtx=6;
+  if(S.P.grx===undefined){S.P.grx=6;S.calMig=false}
+  if(S.P.band===undefined)S.P.band=0;BLO=BANDS[S.P.band][0];BHI=BANDS[S.P.band][1];
+  setArms(S.P.armW);
+  document.getElementById('bandtxt').textContent=BLO+'–'+BHI;
+  [S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]].forEach(arr=>{
+    const i=arr.findIndex(b=>b.type==='mixer');
+    if(i>=0&&arr[i+1]&&arr[i+1].type==='amp'&&!S.ifMig)arr.splice(i+1,0,mk('IF filtresi',{name:'IF filtresi (mikser çıkışı)',f1:1,f2:3,il:1.5,rej:40}));
+  });
+  S.ifMig=true;
+  if(!S.calMig){S.calMig=true;calibRep()}
+  if(!S.gainMig){S.gainMig=true;[S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]].forEach(arr=>arr.forEach(b=>{if(b.pk&&b.pk.startsWith('Kanal amplifikatörü')&&b.g===10)b.g=14}));if(S.iso.off.every(v=>v===0||v===-12))S.iso.off=S.iso.off.map(()=>0)}
+  S.dr.forEach(b=>{if(b.type==='fft'&&b.name==='FFT kanalizör')b.name='FFT kanalizör (FPGA)'});
+  if(!S.fftMig){S.fftMig=true;if(S.dr.some(b=>b.type==='adc')&&!S.dr.some(b=>b.type==='fft'))S.dr.push(mk('Dijital kanalizör (FFT)',{name:'FFT kanalizör (FPGA)'}))}
+  [S.common,S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]].forEach(arr=>arr.forEach(b=>{if(b.type==='manifold'){b.name=b.name.replace(/^Manifold/,'Filter bank');if(b.pk&&/^Manifold/.test(b.pk))b.pk=b.pk.replace(/^Manifold/,'Filter bank')}}));
+  [].concat(S.common,S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]).forEach(blkDefaults);
+  uidc=1+Math.max(0,...[].concat(S.common,S.dr,S.jam,S.jstore.rep||[],S.jstore.drfm||[],S.jstore.no||[]).map(b=>b.id||0));
+  renderTop();renderSeg();renderJseg();renderSigs();
+  syncB();
+  ANALYSIS={dr:analyse('dr'),jam:analyse('jam')};
+  update();openDrawer();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>

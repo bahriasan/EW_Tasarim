@@ -1,0 +1,542 @@
+"""Hesap motoru: cascade (Friis, IIP3/IIP2), ürünler (HD/IM), spur, ADC, repeater döngüsü, DRFM/NO, LO sızıntısı."""
+import math
+
+from .model import Block, WINS
+
+INF = float("inf")
+
+
+def lin(db):
+    return 10 ** (db / 10)
+
+
+def dbl(x):
+    return 10 * math.log10(x) if x > 0 else -INF
+
+
+# ---------------------------------------------------------------- yardımcılar
+def lo_of(b, P):
+    L = b["lo"]
+    if L["follow"]:
+        return P["f0"] + L["ifc"] if L["side"] == "high" else P["f0"] - L["ifc"]
+    return L["val"]
+
+
+def cpl_loss(D, port):
+    c, ex = D.cpl["c"], D.cpl["exc"]
+    eff = ("cpl" if port == "thru" else "thru") if D.cpl["swap"] else port
+    return c + ex if eff == "cpl" else -10 * math.log10(1 - 10 ** (-c / 10)) + ex
+
+
+def adc_nf(b, fin, B):
+    Bz = B * 1e6
+    sj = -20 * math.log10(2 * math.pi * fin * 1e9 * b["jit"] * 1e-15)
+    st = -10 * math.log10(10 ** (-b["snr"] / 10) + 10 ** (-sj / 10))
+    nB = b["pfs"] - st - 10 * math.log10(b["fs"] * 1e9 / 2 / Bz)
+    kTB = -174 + 10 * math.log10(Bz)
+    return 10 * math.log10(1 + 10 ** ((nB - kTB) / 10))
+
+
+def op1(b):
+    """Çıkış P1dB (dBm). Blokta p1ref='in' ise giriş P1dB'sine kazanç eklenir."""
+    if b.type in ("amp", "mixer") and b.get("p1ref", "out") == "in":
+        return b.p1 + b.g - 1  # OP1dB = IP1dB + G - 1
+    return b.p1
+
+
+def ip1(b):
+    """Giriş P1dB (dBm)."""
+    if b.type in ("amp", "mixer") and b.get("p1ref", "out") == "out":
+        return b.p1 - b.g + 1  # IP1dB = OP1dB - G + 1
+    return b.p1
+
+
+def lo_pen(b):
+    return max(0, (b.get("lop") if b.get("lop") is not None else 13) - b["lo"]["pw"])
+
+
+def mix_eff(b):
+    if b.type != "mixer" or not b.en:
+        return b
+    pen = lo_pen(b)
+    if pen <= 0:
+        return b
+    c = Block(b)
+    c.update(g=b.g - 0.5 * pen, nf=b.nf + 0.5 * pen, p1=b.p1 - pen, iip3=b.iip3 - pen, iip2=b.iip2 - pen,
+             spur=[[v if (mi == 0 and n == 1) else v - pen for n, v in enumerate(row)]
+                   for mi, row in enumerate(b["spur"])])
+    return c
+
+
+def gain_at(D, b, f):
+    if not b.en:
+        return 0.0
+    t = b.type
+    if t in ("amp", "mixer"):
+        return b.g
+    if t == "cplout":
+        return -cpl_loss(D, b.port)
+    if t in ("adc", "src"):
+        return 0.0
+    if t == "drfm":
+        return b.gain
+    if t in ("loss", "limiter"):
+        return -b.il
+    if t == "atten":
+        return -(b.il + (b.att if b.on else 0))
+    if t == "bandatt":
+        return -(b.il + b.att[D.arm_of(f)])
+    if t == "filter":
+        return -(b.il + (0 if b.f1 <= f <= b.f2 else b.rej))
+    if t == "manifold":
+        ft = D.tune_f if D.tune_f is not None else D.P["f0"]
+        lo, hi = ft - D.P["bwi"] / 2, ft + D.P["bwi"] / 2
+        n = len(D.arms)
+        inb = any((((a[0] < hi and a[1] > lo) if b.auto else b.arms[i]))
+                  and f >= a[0] and (f < a[1] or (i == n - 1 and f <= a[1])) for i, a in enumerate(D.arms))
+        return -(b.il + (0 if inb else b.rej))
+    return 0.0
+
+
+def open_ranges(D, b):
+    lo, hi = D.P["f0"] - D.P["bwi"] / 2, D.P["f0"] + D.P["bwi"] / 2
+    out = []
+    for i, a in enumerate(D.arms):
+        op = (a[0] < hi and a[1] > lo) if b.auto else b.arms[i]
+        if not op:
+            continue
+        if out and abs(out[-1][1] - a[0]) < 1e-9:
+            out[-1][1] = a[1]
+        else:
+            out.append([a[0], a[1]])
+    return out
+
+
+def fft_info(D, b):
+    adc = next((x for x in D.dr if x.type == "adc" and x.en), None)
+    fs = adc.fs if adc else 3
+    enbw = WINS[b.win][1]
+    binw = fs * 1e3 / b.N
+    return dict(fs=fs, enbw=enbw, bin=binw, bw=binw * enbw, bins=D.P["bwi"] * 1e3 / binw)
+
+
+def chain_of(D, view):
+    if view == "dr":
+        c = D.common + D.dr
+    else:
+        c = list(D.jam) if D.P["jsrc"] == "no" else D.common + D.jam
+    return [mix_eff(b) for b in c]
+
+
+# ---------------------------------------------------------------- cascade
+def cascade(D, chain, P):
+    G, F, inv3, inv2, inv1, f = 0.0, 1.0, 0.0, 0.0, 0.0, P["f0"]
+    rows = []
+    for b in chain:
+        g = gain_at(D, b, f)
+        nf = 0.0
+        if b.en:
+            if b.type in ("amp", "mixer"):
+                nf = b.nf
+            elif b.type in ("adc", "drfm"):
+                nf = adc_nf(b, f, P["B"])
+            elif b.type == "src":
+                nf = 0
+            else:
+                nf = max(0, -g)
+        F += (lin(nf) - 1) / lin(G)
+        if b.en:
+            inv3 += lin(-(b.iip3 - G))
+            inv2 += 10 ** (-(b.iip2 - G) / 20)
+            if b.type in ("amp", "mixer", "adc", "drfm"):
+                inv1 += lin(-(ip1(b) - G))  # blok girişi -> zincir girişi: önündeki kazanç çıkarılır
+        rows.append(Block(g=g, Gprev=G, Gc=G + g, NFc=dbl(F), f=f, I3c=-dbl(inv3) if inv3 > 0 else INF,
+                         P1c=-dbl(inv1) if inv1 > 0 else INF,
+                         # bloğun kendi değerinin zincir girişine (anten portu) indirgenmiş hâli
+                         ip1r=(ip1(b) - G) if (b.en and b.type in ("amp", "mixer", "adc", "drfm")) else INF,
+                         iip3r=(b.iip3 - G) if (b.en and b.get("iip3") is not None) else INF))
+        G += g
+        if b.en and b.type == "mixer":
+            f = abs(f - lo_of(b, P))
+        if b.en and b.type == "drfm":
+            f = P["f0"]
+    return Block(G=G, NF=dbl(F), IIP3=-dbl(inv3), IIP2=-20 * math.log10(inv2) if inv2 > 0 else INF,
+                 P1=-dbl(inv1) if inv1 > 0 else INF, rows=rows)
+
+
+def tone(D, cb, P, f, p0):
+    fin, pin, pout, gl, lim = [], [], [], [], []
+    fc, p, extra = f, p0, 0.0
+    for b in cb:
+        fin.append(fc)
+        pin.append(p)
+        gk = gain_at(D, b, fc)
+        pl = p + gk
+        po = pl
+        l = False
+        if b.en and b.type == "limiter" and pl > b.leak:
+            po = b.leak + 0.05 * (pl - b.leak)
+            l = True
+            extra += pl - po
+        if b.en and b.type in ("amp", "mixer") and po > op1(b) + 2:
+            po = op1(b) + 2
+        if b.en and b.type == "src":
+            po = b.pout
+        if b.en and b.type == "drfm" and b.mode == "max":
+            po = b.dac
+        gl.append(gk)
+        pout.append(po)
+        lim.append(l)
+        p = po
+        if b.en and b.type == "mixer":
+            fc = abs(fc - lo_of(b, P))
+        if b.en and b.type == "drfm":
+            fc = f
+    return Block(fin=fin, pin=pin, pout=pout, g=gl, lim=lim, extra=extra, end=p)
+
+
+def gains_for(D, cb, P, frf):
+    fc = frf
+    out = []
+    for b in cb:
+        g = gain_at(D, b, fc)
+        if b.en and b.type == "mixer":
+            fc = abs(fc - lo_of(b, P))
+        if b.en and b.type == "drfm":
+            fc = frf
+        out.append(g)
+    return out
+
+
+ERP_TO_EIRP = 2.15  # dB: ERP yarım dalga dipole'e göre, EIRP izotropik antene göre
+
+
+def fspl_db(f_ghz, d_km):
+    """Serbest uzay yolu kaybı: 32.44 + 20log(f_MHz) + 20log(d_km)."""
+    return 32.44 + 20 * math.log10(f_ghz * 1e3) + 20 * math.log10(max(d_km, 1e-9))
+
+
+def link_info(x):
+    """Link modundaki sinyal için: EIRP, yol kaybı, antene (izotropik) ulaşan güç."""
+    eirp = x["erp"] + ERP_TO_EIRP
+    loss = fspl_db(x["f"], x["dist"])
+    extra = x.get("loss", 0.0)
+    return Block(eirp=eirp, fspl=loss, extra=extra, prx=eirp - loss - extra)
+
+
+def sig_p(x):
+    """Sinyalin antenden önceki gücü (dBm): doğrudan seviye ya da range denkleminden."""
+    if x.get("mode") == "link" and x["f"] > 0:
+        return link_info(x).prx
+    return x["p"]
+
+
+def sig_list(D):
+    """Giriş sinyalleri antenden ÖNCE tanımlıdır; zincire RX anten kazancı eklenmiş (port) seviyeleriyle girer."""
+    g = D.P.get("grx") or 0
+    l = [Block(name=f"S{x['id']}", f=x["f"], p=sig_p(x) + g) for x in D.sigs if x["en"] and x["f"] > 0]
+    return l or [Block(name="—", f=D.P["f0"], p=-150)]
+
+
+def p_ref(D):
+    return max(x.p for x in sig_list(D))
+
+
+def prods(D, chain, P, Pi, att=None):
+    cb = []
+    for b in chain:
+        if b.type == "atten" and att is not None:
+            b = Block(b)
+            b["on"] = att
+        cb.append(b)
+    n = len(cb)
+    L = sig_list(D)
+    sh = Pi - p_ref(D)
+    T = [tone(D, cb, P, x.f, x.p + sh) for x in L]
+    ri = 0
+    for i, x in enumerate(L):
+        if x.p > L[ri].p:
+            ri = i
+    t1 = T[ri]
+    mix = next((i for i, b in enumerate(cb) if b.en and b.type == "mixer"), -1)
+    pre = n if mix < 0 else mix
+    lst = []
+
+    def add(name, frf, kind, gen):
+        if not frf > 0:
+            return
+        gs = gains_for(D, cb, P, frf)
+        total = sum(gs)
+        per = []
+        s = 0.0
+        for k in range(n):
+            b = cb[k]
+            v = -INF
+            if b.en and b.type != "mixer":
+                v = gen(k, b)
+            if v > -INF:
+                x = v + sum(gs[k + 1:])
+                per.append(x)
+                s += lin(x)
+            else:
+                per.append(-INF)
+        tot = dbl(s) if s > 0 else -INF
+        lst.append(Block(name=name, frf=frf, kind=kind, tot=tot, ref=tot - total, per=per, total=total,
+                         inband=abs(frf - P["f0"]) <= P["bwi"] / 2))
+
+    for i, x in enumerate(L):
+        t = T[i]
+        add(f"HD2 (2·{x.name})", 2 * x.f, "hd2",
+            lambda k, b, t=t: 2 * t.pin[k] - (b.iip2 + 6) + t.g[k] if k < pre else -INF)
+        add(f"HD3 (3·{x.name})", 3 * x.f, "hd3",
+            lambda k, b, t=t: 3 * t.pin[k] - 2 * (b.iip3 + 4.77) + t.g[k] if k < pre else -INF)
+    for i in range(len(L)):
+        for j in range(i + 1, len(L)):
+            A, B, ta, tb = L[i], L[j], T[i], T[j]
+            add(f"IM3 (2·{A.name}−{B.name})", 2 * A.f - B.f, "im3",
+                lambda k, b, ta=ta, tb=tb: 2 * ta.pin[k] + tb.pin[k] - 2 * b.iip3 + ta.g[k])
+            add(f"IM3 (2·{B.name}−{A.name})", 2 * B.f - A.f, "im3",
+                lambda k, b, ta=ta, tb=tb: 2 * tb.pin[k] + ta.pin[k] - 2 * b.iip3 + tb.g[k])
+            add(f"IM2 ({A.name}+{B.name})", A.f + B.f, "im2",
+                lambda k, b, ta=ta, tb=tb: ta.pin[k] + tb.pin[k] - b.iip2 + ta.g[k] if k < pre else -INF)
+            add(f"IM2 (|{B.name}−{A.name}|)", abs(B.f - A.f), "im2d",
+                lambda k, b, ta=ta, tb=tb: ta.pin[k] + tb.pin[k] - b.iip2 + ta.g[k] if k < pre else -INF)
+    tot_pin = [dbl(sum(lin(t.pin[k]) for t in T)) for k in range(n)]
+    heads = []
+    for k, b in enumerate(cb):
+        if not b.en or b.type not in ("amp", "mixer", "adc", "drfm"):
+            heads.append(None)
+            continue
+        ref = "pin" if b.type == "drfm" else "pout"
+        pt = dbl(sum(lin(t[ref][k]) for t in T))
+        heads.append(op1(b) - pt)
+    return Block(t1=t1, T=T, L=L, totPin=tot_pin, list=lst, heads=heads, extra=max(t.extra for t in T), mix=mix)
+
+
+def spur_info(D, chain, P, run, cas):
+    mi = next((i for i, b in enumerate(chain) if b.en and b.type == "mixer"), -1)
+    if mi < 0:
+        return None
+    b = chain[mi]
+    LO = lo_of(b, P)
+    IFc = abs(P["f0"] - LO)
+    bw = P["bwi"]
+    Sup = lambda m, nn: 0 if (m == 1 and nn == 1) else b["spur"][m - 1][nn]  # noqa: E731
+    win = []
+    for m in range(1, 6):
+        for nn in range(0, 6):
+            for s in (1, -1):
+                fr = (nn * LO + s * IFc) / m
+                if fr < D.blo - 0.5 or fr > D.bhi + 0.5:
+                    continue
+                des = m == 1 and nn == 1 and abs(fr - P["f0"]) < 0.01
+                img = m == 1 and nn == 1 and not des
+                win.append(Block(m=m, nn=nn, fr=fr, half=bw / (2 * m), sup=Sup(m, nn),
+                                 tag="istenen" if des else ("görüntü (image)" if img else "")))
+    win.sort(key=lambda w: w.fr)
+    G0m = cas.rows[mi - 1].Gc if mi > 0 else 0
+    hits = []
+    for i, x in enumerate(run.L):
+        t = run.T[i]
+        Pm = t.pin[mi]
+        for m in range(1, 6):
+            for nn in range(0, 6):
+                ifv = abs(m * x.f - nn * LO)
+                if abs(ifv - IFc) > bw / 2:
+                    continue
+                if m == 1 and nn == 1 and abs(x.f - P["f0"]) <= bw / 2:
+                    continue
+                ref = Pm - G0m - Sup(m, nn) - (m - 1) * (Pm + 10)
+                hits.append(Block(tone=x.name, f=x.f, m=m, nn=nn, ifv=ifv, Pm=Pm, sup=Sup(m, nn), ref=ref))
+    return Block(mi=mi, b=b, LO=LO, IFc=IFc, win=win, hits=hits)
+
+
+def analyse(D, view):
+    P = D.P
+    chain = chain_of(D, view)
+    cas = cascade(D, chain, P)
+    N = -174 + 10 * math.log10(P["B"] * 1e6) + cas.NF
+    MDS = N + P["snr"]
+    run = prods(D, chain, P, p_ref(D))
+    cand = sorted([x for x in sig_list(D) if abs(x.f - P["f0"]) <= P["bwi"] / 2], key=lambda x: -x.p)
+    pas = cand[0] if cand else None
+    if pas:
+        t0 = tone(D, chain, P, pas.f, pas.p)
+        pass_name = f"{pas.name} ({pas.f} GHz)"
+    else:
+        nan = float("nan")
+        t0 = Block(pin=[nan] * len(chain), pout=[nan] * len(chain), end=nan)
+        pass_name = None
+    sfdr3 = (2 / 3) * (cas.IIP3 - N)
+    sfdr2 = 0.5 * (cas.IIP2 - N)
+    sweep = []
+    pLim = pCmp = pGh = None
+    gh_name = ""
+    cmp_name = ""
+    for x in range(-90, 21):
+        r = prods(D, chain, P, x)
+        lim = any(any(t.lim) for t in r.T)
+        cmp_ = any(h is not None and h < 0 for h in r.heads)
+        m = MDS + r.extra
+        if lim and pLim is None:
+            pLim = x
+        if cmp_ and pCmp is None:
+            pCmp = x
+            cmp_name = ", ".join(chain[i].name for i, h in enumerate(r.heads) if h is not None and h < 0)
+        bad = [q for q in r.list if q.inband and q.ref > m]
+        if bad and pGh is None:
+            pGh = x
+            gh_name = ", ".join(q.name for q in bad)
+        g = lambda k: next((q.ref for q in r.list if q.kind == k), -INF)  # noqa: E731
+        im3 = max([z.ref for z in r.list if z.kind == "im3"], default=-INF)
+        sweep.append(Block(x=x, hd2=g("hd2"), hd3=g("hd3"), im3=im3, im2=g("im2"), m=m))
+    spur = spur_info(D, chain, P, run, cas)
+    adc = None
+    ai = next((i for i, b in enumerate(chain) if b.en and b.type in ("adc", "drfm")), -1)
+    if ai >= 0:
+        b = chain[ai]
+        row = cas.rows[ai]
+        prev = cas.rows[ai - 1] if ai > 0 else Block(Gc=0, NFc=0)
+        Bz = P["B"] * 1e6
+        kTB = -174 + 10 * math.log10(Bz)
+        sjit = -20 * math.log10(2 * math.pi * row.f * 1e9 * b.jit * 1e-15)
+        stot = -10 * math.log10(10 ** (-b.snr / 10) + 10 ** (-sjit / 10))
+        nB = b.pfs - stot - 10 * math.log10(b.fs * 1e9 / 2 / Bz)
+        nChain = kTB + prev.NFc + prev.Gc
+        adc = Block(idx=ai, b=b, fin=row.f, sjit=sjit, stot=stot, enob=(stot - 1.76) / 6.02, nB=nB, nChain=nChain,
+                    margin=nChain - nB, dNF=cas.NF - prev.NFc, Gb=prev.Gc, fsRef=b.pfs - prev.Gc,
+                    spurRef=b.pfs - b.fixed - prev.Gc, drAdc=(b.pfs - prev.Gc) - MDS,
+                    nyq=int(row.f // (b.fs / 2)) + 1, level=run.totPin[ai], head=run.heads[ai])
+    return Block(view=view, chain=chain, cas=cas, N=N, MDS=MDS, MDSeff=MDS + run.extra, run=run, t0=t0,
+                 passName=pass_name, sfdr3=sfdr3, sfdr2=sfdr2, sweep=sweep, pLim=pLim, pCmp=pCmp, pGh=pGh,
+                 ghName=gh_name, cmpName=cmp_name, spur=spur, adc=adc, DR=(pCmp - 1 - MDS) if pCmp is not None else None)
+
+
+# ---------------------------------------------------------------- repeater döngüsü / DRFM / NO
+def loop_analysis(D, n=240):
+    chain = chain_of(D, "jam")
+    P, I = D.P, D.iso
+    pts = []
+    ga = (P["gtx"] or 0) + (P["grx"] or 0)
+    for k in range(n + 1):
+        f = D.blo + k * (D.bhi - D.blo) / n
+        D.tune_f = f
+        G = sum(gains_for(D, chain, P, f))
+        D.tune_f = None
+        pts.append(Block(f=f, G=G, Gw=G + I["drift"] + I["ripple"] + ga, off=I["off"][D.arm_of(f)]))
+
+    def margin(tx, rx):
+        mn, fm = INF, D.blo
+        for p in pts:
+            m = I["m"][tx][rx] + p.off - p.Gw
+            if m < mn:
+                mn, fm = m, p.f
+        return Block(mn=mn, fm=fm)
+
+    mat = [[margin(tx, rx) for rx in range(3)] for tx in range(3)]
+    return Block(pts=pts, mat=mat, act=mat[I["tx"]][I["rx"]])
+
+
+def jam_extra(D, loop):
+    P, I, src = D.P, D.iso, D.P["jsrc"]
+    if src == "rep":
+        return None
+    chain = chain_of(D, "jam")
+    t = tone(D, chain, P, P["f0"], I["pr"] if src == "drfm" else -60)
+    if src == "no":
+        return Block(ptx=t.end, t=t)
+    ai = next((i for i, b in enumerate(chain) if b.en and b.type == "drfm"), -1)
+    gb = sum(gains_for(D, chain, P, P["f0"])[:ai]) if ai >= 0 else 0
+    b = chain[ai] if ai >= 0 else None
+    mn, fm, iso_min = INF, D.blo, 0
+    ga = (P["gtx"] or 0) + (P["grx"] or 0)
+    for p in loop.pts:
+        iso = I["m"][I["tx"]][I["rx"]] + p.off + I["gate"] - ga
+        m = I["pr"] - (t.end - iso)
+        if m < mn:
+            mn, fm, iso_min = m, p.f, iso
+    return Block(mn=mn, fm=fm, ptx=t.end, isoMin=iso_min, gb=gb, b=b, adcLvl=t.end - iso_min + gb,
+                 head=(b.pfs - (t.end - iso_min + gb)) if b else None, rxPr=I["pr"] + gb)
+
+
+def tx_output(D, A, jd):
+    """Jammer kolu çıkış gücü, EIRP ve maksimum güç."""
+    chain = A.chain
+    mi = -1
+    for i, b in enumerate(chain):
+        if b.en and b.type == "amp":
+            mi = i
+    pmax = None
+    if mi >= 0:
+        pmax = op1(chain[mi])
+        for i in range(mi + 1, len(chain)):
+            if chain[i].en:
+                pmax += gain_at(D, chain[i], D.P["f0"])
+    po = jd.ptx if (D.P["jsrc"] == "no" and jd) else (A.t0.end if math.isfinite(A.t0.end) else None)
+    g = D.P["gtx"]
+    return Block(pout=po, eirp=None if po is None else po + g, pmax=pmax, eirp_max=None if pmax is None else pmax + g)
+
+
+# ---------------------------------------------------------------- LO
+def lo_range(D, b):
+    L = b["lo"]
+    sg = 1 if L["side"] == "high" else -1
+    lo = D.blo + sg * L["ifc"] if L["rangeAuto"] else L["min"]
+    hi = D.bhi + sg * L["ifc"] if L["rangeAuto"] else L["max"]
+    cur = lo_of(b, D.P)
+    return Block(lo=lo, hi=hi, cur=cur, img=2 * cur - D.P["f0"], ifa=abs(D.P["f0"] - cur),
+                 ok=lo - 1e-9 <= cur <= hi + 1e-9)
+
+
+def lo_leak(D, b):
+    view = "dr" if any(x.id == b.id for x in D.dr) else "jam"
+    chain = chain_of(D, view)
+    mi = next((i for i, x in enumerate(chain) if x.id == b.id), -1)
+    if mi < 0:
+        return None
+    R = lo_range(D, b)
+    fl, pw = R.cur, b["lo"]["pw"]
+    back = 0.0
+    for x in chain[:mi]:
+        if not x.en:
+            continue
+        back += -(x.get("riso") if x.get("riso") is not None else 20) if x.type == "amp" else min(0, gain_at(D, x, fl))
+    lkRF = b.get("lkRF", 25)
+    lkIF = b.get("lkIF", 20)
+    to_ant = pw - lkRF + back
+    fwd, adc = 0.0, None
+    st = []
+    lv = pw - lkIF
+    for x in chain[mi + 1:]:
+        if not x.en:
+            continue
+        if x.type in ("adc", "drfm"):
+            adc = x
+            st.append(Block(name=x.name, pin=lv, pout=lv, mg=x.pfs - lv, fs=True))
+            break
+        g = x.g if x.type in ("amp", "mixer") else gain_at(D, x, fl)
+        po = lv + g
+        st.append(Block(name=x.name, pin=lv, pout=po, mg=(op1(x) - po) if x.type in ("amp", "mixer") else None))
+        lv = po
+        fwd += g
+    return Block(view=view, fl=fl, toAnt=to_ant, atIF=pw - lkIF + fwd, adc=adc,
+                 inband=D.blo <= fl <= D.bhi, back=back, fwd=fwd, st=st)
+
+
+# ---------------------------------------------------------------- gain-step testi
+def gain_step(D, A):
+    chain, P = A.chain, D.P
+    att = next((b for b in chain if b.type == "atten" and b.en), None)
+    if not att:
+        return None
+    off = prods(D, chain, P, p_ref(D), False)
+    on = prods(D, chain, P, p_ref(D), True)
+    d1 = off.t1.end - on.t1.end
+    idx = chain.index(att)
+    fa = next((i for i, b in enumerate(chain) if b.type == "amp" and b.en), -1)
+    before = fa < 0 or idx < fa
+    pairs = [(a, b) for a, b in zip(off.list, on.list) if math.isfinite(a.tot) and math.isfinite(b.tot)]
+    hd2 = next((z for z in pairs if z[0].kind == "hd2"), None)
+    d2 = hd2[0].tot - hd2[1].tot if hd2 else float("nan")
+    ok = math.isfinite(d2) and d2 > 1.6 * d1
+    return Block(att=att, before=before, d1=d1, rows=[(a.name, a.tot - b.tot) for a, b in pairs], ok=ok)

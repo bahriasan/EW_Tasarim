@@ -1,0 +1,267 @@
+"""Veri modeli: ön ayarlar, bloklar, tasarım durumu (HTML aracındaki S nesnesinin karşılığı)."""
+import copy
+import json
+import math
+
+
+class Block(dict):
+    """Nokta ile erişilebilen sözlük (b.g, b.nf ...)."""
+    __getattr__ = dict.get
+
+    def __setattr__(self, k, v):
+        self[k] = v
+
+
+BANDS = [(6.0, 18.0), (18.0, 26.5), (26.5, 40.0)]
+BAND_NAMES = ["6–18 GHz", "18–26.5 GHz", "26.5–40 GHz"]
+ANT = ["A1 ön sol", "A2 ön sağ", "A3 arka"]
+WINS = {"rect": ("Dikdörtgen", 1.0), "hann": ("Hann", 1.5), "hamming": ("Hamming", 1.36),
+        "bh": ("Blackman-Harris", 2.0), "flat": ("Flat-top", 3.77)}
+NFFT = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384]
+SPUR0 = [[35, 0, 60, 45, 65, 55], [70, 58, 70, 62, 78, 72], [85, 72, 85, 68, 88, 82],
+         [90, 88, 92, 85, 92, 88], [95, 92, 95, 90, 95, 92]]
+
+P = lambda **k: k  # noqa: E731
+PRESETS = {
+    "Anten kablosu / pasif kayıp": P(type="loss", il=1.0, iip3=50, iip2=80),
+    "Switch": P(type="loss", il=1.5, iip3=40, iip2=70),
+    "Bölücü": P(type="loss", il=3.5, iip3=50, iip2=80),
+    "Kuplör çıkışı: ana kol (DR)": P(type="cplout", port="thru", iip3=50, iip2=80),
+    "Kuplör çıkışı: bağlı kol (jammer)": P(type="cplout", port="cpl", iip3=50, iip2=80),
+    "Band geçiren filtre": P(type="filter", il=1.0, f1=14, f2=16, rej=50, iip3=50, iip2=80),
+    "YIG band geçiren": P(type="filter", il=3.0, f1=14.5, f2=15.5, rej=60, iip3=20, iip2=50),
+    "IF filtresi": P(type="filter", il=2.0, f1=1.5, f2=2.5, rej=50, iip3=50, iip2=80),
+    "Filter bank (ayarlanabilir kol genişliği)": P(type="manifold", il=2.0, rej=40, auto=True, iip3=35, iip2=65),
+    "Dijital kanalizör (FFT)": P(type="fft", N=512, win="hann", iip3=99, iip2=99),
+    "ADC": P(type="adc", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75),
+    "DRFM çekirdeği (ADC→bellek→DAC)": P(type="drfm", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75,
+                                         mode="max", gain=30, dac=8, lat=50),
+    "Noise oscillator (NO)": P(type="src", pout=0, bn=2000, iip3=60, iip2=90),
+    "Adım attenuator (gain testi)": P(type="atten", il=1.0, att=2, on=False, iip3=35, iip2=65),
+    "Banda özel attenuator (6 kol)": P(type="bandatt", il=0.5, att=[0] * 6, iip3=40, iip2=70),
+    "Limiter (PIN)": P(type="limiter", il=0.8, leak=12, iip3=30, iip2=50),
+    "LNA (geniş bant)": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15),
+    "Amplifikatör": P(type="amp", g=25, nf=6, p1=15, iip3=0, iip2=20),
+    "IF amplifikatörü": P(type="amp", g=25, nf=4, p1=27, iip3=27, iip2=45),
+    "Mikser (ayarlı LO)": P(type="mixer", g=-7, nf=7.5, p1=10, iip3=15, iip2=35, lop=13,
+                            lo=dict(follow=True, side="low", ifc=2, val=13, rangeAuto=True, min=4, max=16, pw=13),
+                            spur=SPUR0),
+    "Kanal amplifikatörü (sabit kazanç)": P(type="amp", g=14, nf=6, p1=20, iip3=15, iip2=35),
+    "Sürücü amplifikatör": P(type="amp", g=15, nf=6, p1=30, iip3=25, iip2=45),
+    "MPM (SSPA + TWT)": P(type="amp", g=30, nf=25, p1=50, iip3=28, iip2=50),
+    "MPM çıkışı + kablo + TX anteni": P(type="loss", il=3.0, iip3=60, iip2=90),
+}
+
+BANDADJ = [
+    dict(m=1, a={}),
+    dict(m=1.4, a={"LNA (geniş bant)": (-3, 1, -1), "Amplifikatör": (-3, 1, -1), "Mikser (ayarlı LO)": (-1, 1, -1),
+                   "Kanal amplifikatörü (sabit kazanç)": (-2, 1, -1), "Sürücü amplifikatör": (-2, 1, -2),
+                   "MPM (SSPA + TWT)": (-2, 2, -3)}),
+    dict(m=1.8, a={"LNA (geniş bant)": (-6, 2.5, -2), "Amplifikatör": (-6, 2.5, -2), "Mikser (ayarlı LO)": (-2.5, 2.5, -2),
+                   "Kanal amplifikatörü (sabit kazanç)": (-4, 2.5, -2), "Sürücü amplifikatör": (-4, 2.5, -4),
+                   "MPM (SSPA + TWT)": (-4, 4, -6)}),
+]
+
+TYPELABEL = dict(fft="dijital", cplout="kuplör çıkışı", drfm="DRFM", src="kaynak", adc="ADC", loss="pasif",
+                 bandatt="banda özel att.", filter="filtre", manifold="filter bank", atten="attenuator",
+                 limiter="limiter", amp="aktif", mixer="mikser")
+
+
+def adc_sync(b):
+    b["iip3"] = (b["pfs"] - 1) + b["hd"] / 2
+    b["iip2"] = (b["pfs"] - 1) + b["hd"]
+    b["p1"] = b["pfs"]
+
+
+def blk_defaults(b):
+    if b.type in ("amp", "mixer") and b.get("p1ref") is None:
+        b["p1ref"] = "out"  # P1dB referansı: out = OP1dB (çıkış), in = IP1dB (giriş)
+    if b.type == "amp" and b.get("riso") is None:
+        b["riso"] = 20
+    if b.type == "mixer":
+        b.setdefault("lkRF", 25)
+        b.setdefault("lkIF", 20)
+
+
+class Design:
+    """Tüm tasarım durumu + band/kol geometrisi."""
+
+    def __init__(self):
+        self.uid = 1
+        self.band = 0
+        self.blo, self.bhi = BANDS[0]
+        self.arms = []
+        self.tune_f = None
+        self.P = dict(f0=15.0, gtx=6.0, grx=6.0, B=10.0, snr=10.0, bwi=1.0, armW=1.0, jsrc="rep")
+        self.sigs = [dict(id=1, f=15.0, p=-70.0, en=True, mode="level", erp=60.0, dist=10.0, loss=0.0)]
+        self.cpl = dict(c=6.0, exc=0.7, swap=False)
+        self.set_arms(1.0)
+        self.jstore = dict(rep=None, drfm=None, no=None)
+        self.common = [self.mk("Anten kablosu / pasif kayıp", name="Anten kablosu"), self.mk("Limiter (PIN)")]
+        self.dr = [
+            self.mk("Kuplör çıkışı: ana kol (DR)", name="Kuplör (DR)"),
+            self.mk("Adım attenuator (gain testi)", name="Gain-step att."),
+            self.mk("Filter bank (ayarlanabilir kol genişliği)", name="Filter bank (DR)"),
+            self.mk("LNA (geniş bant)", name="LNA (DR)"),
+            self.mk("Adım attenuator (gain testi)", name="AGC att. (ADC koruma)", att=24),
+            self.mk("Mikser (ayarlı LO)"),
+            self.mk("IF filtresi", name="IF filtresi (mikser çıkışı)", f1=1, f2=3, il=1.5, rej=40),
+            self.mk("IF amplifikatörü"),
+            self.mk("IF filtresi", name="Anti-alias filtresi"),
+            self.mk("ADC"),
+            self.mk("Dijital kanalizör (FFT)", name="FFT kanalizör (FPGA)"),
+        ]
+        self.jam = self.jam_template("rep")
+        self.iso = dict(m=[[80, 85, 90], [85, 80, 90], [90, 90, 85]], off=[0] * len(self.arms),
+                        rx=0, tx=0, drift=3, ripple=2, req=10, pr=-50, gate=0)
+        self.sync_b()
+        self.calib_rep()
+
+    # --- blok üretimi
+    def mk(self, preset, **extra):
+        b = Block(id=self.uid, name=preset, pk=preset, en=True)
+        self.uid += 1
+        b.update(copy.deepcopy(PRESETS[preset]))
+        b.update(extra)
+        if b.type == "manifold":
+            b["arms"] = [1] * len(self.arms)
+        if b.type == "bandatt":
+            b["att"] = [0] * len(self.arms)
+        if b.type in ("adc", "drfm"):
+            adc_sync(b)
+        blk_defaults(b)
+        return b
+
+    def jam_template(self, mode):
+        mk = self.mk
+        k = mk("Kuplör çıkışı: bağlı kol (jammer)", name="Kuplör (jammer)")
+        m = mk("Filter bank (ayarlanabilir kol genişliği)", name="Filter bank (jammer)")
+        l = mk("LNA (geniş bant)", name="LNA (jammer)")
+        drv = mk("Sürücü amplifikatör", name="Sürücü")
+        mpm = mk("MPM (SSPA + TWT)", name="MPM")
+        tx = mk("MPM çıkışı + kablo + TX anteni", name="TX çıkışı")
+        if mode == "drfm":
+            return [k, m, l, mk("Mikser (ayarlı LO)", name="Mikser (aşağı)"),
+                    mk("IF filtresi", name="IF filtresi (mikser çıkışı)", f1=1, f2=3, il=1.5, rej=40),
+                    mk("IF amplifikatörü"), mk("IF filtresi", name="Anti-alias filtresi"),
+                    mk("DRFM çekirdeği (ADC→bellek→DAC)"), drv, mpm, tx]
+        if mode == "no":
+            return [mk("Noise oscillator (NO)"), mk("Switch", name="Mod anahtarı"), drv, mpm, tx]
+        return [k, m, l, mk("Banda özel attenuator (6 kol)", name="Banda att."),
+                mk("Kanal amplifikatörü (sabit kazanç)", name="Kanal amp."), drv, mpm, tx]
+
+    # --- bant / kol geometrisi
+    def set_arms(self, w):
+        self.P["armW"] = w
+        self.arms = []
+        a = self.blo
+        while a < self.bhi - 1e-9:
+            self.arms.append((round(a, 3), round(min(a + w, self.bhi), 3)))
+            a += w
+
+    def arm_of(self, f):
+        for i, a in enumerate(self.arms):
+            if a[0] <= f < a[1]:
+                return i
+        return len(self.arms) - 1
+
+    def all_blocks(self):
+        out = list(self.common) + list(self.dr) + list(self.jam)
+        for k in ("rep", "drfm", "no"):
+            out += self.jstore.get(k) or []
+        return out
+
+    def apply_arm_width(self, w):
+        self.set_arms(w)
+        for b in self.all_blocks():
+            if b.type == "manifold":
+                b["arms"] = [1] * len(self.arms)
+            if b.type == "bandatt":
+                b["att"] = [0] * len(self.arms)
+        self.iso["off"] = [0] * len(self.arms)
+
+    def set_band(self, i):
+        blo0, bhi0 = self.blo, self.bhi
+        self.cpl["exc"] = round(0.7 * BANDADJ[i]["m"], 2)
+        self.band = i
+        self.blo, self.bhi = BANDS[i]
+        sp = self.bhi - self.blo
+        rd = lambda x: round(x * 10) / 10  # noqa: E731
+        self.P["f0"] = rd(self.blo + 0.75 * sp)
+        for x in self.sigs:
+            x["f"] = rd(self.blo + (x["f"] - blo0) / (bhi0 - blo0) * sp)
+        self.apply_arm_width(self.P["armW"])
+        self.band_values(i)
+        self.calib_rep()
+
+    def band_values(self, i):
+        A = BANDADJ[i]
+        for b in self.all_blocks():
+            base = PRESETS.get(b.get("pk"))
+            if not base:
+                continue
+            if b.type in ("loss", "limiter", "manifold") and "il" in base:
+                b["il"] = round(base["il"] * A["m"], 1)
+            if b.type in ("amp", "mixer") and "g" in base:
+                x = A["a"].get(b["pk"], (0, 0, 0))
+                b["g"] = base["g"] + x[0]
+                b["nf"] = base["nf"] + x[1]
+                b["p1"] = base["p1"] + x[2]
+                b["iip3"] = base["iip3"] + x[2]
+                b["iip2"] = base["iip2"] + x[2]
+
+    def calib_rep(self):
+        """Repeater: en kötü durum kazancı = izolasyon − req olacak şekilde kanal amp. kazancını ayarla."""
+        from . import engine
+        arr = self.jam if self.P["jsrc"] == "rep" else self.jstore.get("rep")
+        if not arr:
+            return
+        amp = next((b for b in arr if b.type == "amp" and str(b.get("pk", "")).startswith("Kanal amplifikatörü")), None)
+        if not amp:
+            return
+        keep = self.jam
+        self.jam = arr
+        keep_src = self.P["jsrc"]
+        self.P["jsrc"] = "rep"
+        try:
+            d = engine.loop_analysis(self)["act"]["mn"] - self.iso["req"]
+            amp["g"] = round(amp["g"] + d, 1)
+        finally:
+            self.jam = keep
+            self.P["jsrc"] = keep_src
+
+    def set_jam_source(self, mode):
+        self.jstore[self.P["jsrc"]] = self.jam
+        self.jam = self.jstore.get(mode) or self.jam_template(mode)
+        self.jstore[mode] = None
+        self.P["jsrc"] = mode
+
+    # --- FFT
+    def fft_block(self):
+        return next((b for b in self.dr if b.type == "fft" and b.en), None)
+
+    def sync_b(self):
+        from . import engine
+        f = self.fft_block()
+        if f:
+            self.P["B"] = round(engine.fft_info(self, f)["bw"], 3)
+
+    # --- kayıt
+    def to_json(self):
+        return json.dumps(dict(P=self.P, sigs=self.sigs, cpl=self.cpl, band=self.band, common=self.common,
+                               dr=self.dr, jam=self.jam, jstore=self.jstore, iso=self.iso, uid=self.uid), indent=1)
+
+    @classmethod
+    def from_json(cls, s):
+        d = json.loads(s)
+        D = cls()
+        D.band = d["band"]
+        D.blo, D.bhi = BANDS[D.band]
+        D.P = d["P"]
+        D.set_arms(D.P["armW"])
+        D.sigs, D.cpl, D.iso, D.uid = d["sigs"], d["cpl"], d["iso"], d["uid"]
+        conv = lambda arr: None if arr is None else [Block(x) for x in arr]  # noqa: E731
+        D.common, D.dr, D.jam = conv(d["common"]), conv(d["dr"]), conv(d["jam"])
+        D.jstore = {k: conv(v) for k, v in d["jstore"].items()}
+        D.sync_b()
+        return D

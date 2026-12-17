@@ -1,0 +1,9 @@
+# Bu repo yalnızca EW tasarım araçlarını içerir; diğer her şey yok sayılır.
+/*
+!/.gitignore
+!/README.md
+!/rx_cascade_py/
+!/RX_Cascade_Tasarim_Araci.html
+!/RF_cascade_calisma_notu.html
+__pycache__/
+*.pyc
