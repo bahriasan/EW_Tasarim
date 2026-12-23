@@ -83,6 +83,34 @@ def test_json_roundtrip():
     approx(E.analyse(D2, "dr").MDS, E.analyse(D, "dr").MDS, 1e-6)
 
 
+def _fold(aaf=True, bw=6.0, fold=True, rej=None):
+    D = Design()
+    adc = next(b for b in D.dr if b.type == "adc")
+    adc["bw"], adc["fold"] = bw, fold
+    a = next(b for b in D.dr if b.name.startswith("Anti-alias"))
+    a["en"] = aaf
+    if rej is not None:
+        a["rej"] = rej
+    A = E.analyse(D, "dr")
+    return A.cas.NF, A.adc.fold
+
+
+def test_noise_folding():
+    # alias görüntüleri: fs=3, IF 2 GHz -> 1 GHz; BW 6 GHz içinde 1, 4, 5 GHz
+    assert E.alias_images(3, 1, 6, 2) == [1.0, 4.0, 5.0]
+    # anti-alias filtre varken (50 dB) katlanma ihmal edilebilir; kapalıyken ve katlanma kapalıyken kıyas
+    nf_aaf, fo = _fold()
+    approx(fo.pen, 0.0, 0.01)
+    nf_off, fo_off = _fold(aaf=False)
+    assert fo_off.pen > 5 and nf_off > nf_aaf + 2
+    nf_nofold, _ = _fold(aaf=False, fold=False)
+    approx(nf_nofold, 11.0)
+    # analog BW <= fs/2 ise katlanma yok
+    assert _fold(aaf=False, bw=1.5)[1].pen == 0
+    # daha zayıf anti-alias filtre daha fazla katlanma verir
+    assert _fold(rej=20, bw=20)[1].pen > _fold(rej=50, bw=20)[1].pen
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

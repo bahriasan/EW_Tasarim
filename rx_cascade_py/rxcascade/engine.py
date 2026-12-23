@@ -37,6 +37,46 @@ def adc_nf(b, fin, B):
     return 10 * math.log10(1 + 10 ** ((nB - kTB) / 10))
 
 
+def alias_images(fs, fb, bw, f_wanted):
+    """fb (0..fs/2) frekansına alias olan, ADC analog bant genişliği (bw) içindeki diğer frekanslar (GHz)."""
+    out, k = set(), 0
+    while k * fs - fb <= bw + 1e-9:
+        for fi in (k * fs + fb, k * fs - fb):
+            if 1e-9 < fi <= bw + 1e-9 and abs(fi - f_wanted) > 1e-6:
+                out.add(round(fi, 9))
+        k += 1
+    return sorted(out)
+
+
+def fold_info(b, f, F, W, lastf):
+    """ADC girişinde gürültü katlanması.
+
+    Gürültü düz (beyaz) varsayılır ve ADC'nin analog giriş bant genişliğine (bw) kadar uzanır; ADC bunun hepsini
+    0..fs/2 aralığına katlar. Banda düşen her ek görüntü frekansı, o frekanstaki gürültüyü ekler.
+      F     : ADC önündeki toplam gürültü çarpanı (lineer, kaynak dahil)
+      W     : IF'teki son filtreden sonra eklenen (filtrelenmemiş) kısmı
+      lastf : o son filtre (f1, f2, rej) ya da None
+    Dönüş: F'ye göreli ek gürültü (lineer, F cinsinden), görüntü listesi [(f, bastırma dB)]
+    """
+    fs, bw = b["fs"], b.get("bw")
+    if not b.get("fold", True) or not bw or bw <= fs / 2:
+        return 0.0, []
+    r = f % fs
+    fb = r if r <= fs / 2 else fs - r
+    imgs = alias_images(fs, fb, bw, f)
+    P = max(F - W, 0.0)
+    extra, det = 0.0, []
+    for fi in imgs:
+        if lastf is None:
+            rej = 0.0
+        else:
+            f1, f2, rj = lastf
+            rej = 0.0 if f1 <= fi <= f2 else rj
+        extra += P * 10 ** (-rej / 10) + W
+        det.append((fi, rej))
+    return extra, det
+
+
 def op1(b):
     """Çıkış P1dB (dBm). Blokta p1ref='in' ise giriş P1dB'sine kazanç eklenir."""
     if b.type in ("amp", "mixer") and b.get("p1ref", "out") == "in":
@@ -132,19 +172,34 @@ def chain_of(D, view):
 def cascade(D, chain, P):
     G, F, inv3, inv2, inv1, f = 0.0, 1.0, 0.0, 0.0, 0.0, P["f0"]
     rows = []
-    for b in chain:
+    W, lastf = 1.0, None  # gürültü katlanması için: filtrelenmemiş gürültü payı, IF'teki son filtre
+    mixer_last = max((i for i, x in enumerate(chain) if x.en and x.type == "mixer"), default=-1)
+    for idx, b in enumerate(chain):
         g = gain_at(D, b, f)
         nf = 0.0
+        fold = None
         if b.en:
             if b.type in ("amp", "mixer"):
                 nf = b.nf
             elif b.type in ("adc", "drfm"):
-                nf = adc_nf(b, f, P["B"])
+                nf = nfb = adc_nf(b, f, P["B"])
+                extra, imgs = fold_info(b, f, F, W, lastf)
+                if extra > 0:
+                    nf = dbl(lin(nfb) + extra * lin(G))  # katlanan gürültü ADC'nin etkin NF'ine eklenir
+                fold = Block(nfb=nfb, nfe=nf, pen=nf - nfb, rel=extra / F, imgs=imgs, lastf=lastf)
             elif b.type == "src":
                 nf = 0
             else:
                 nf = max(0, -g)
-        F += (lin(nf) - 1) / lin(G)
+        c = (lin(nf) - 1) / lin(G)
+        F += c
+        if b.en:
+            if b.type == "mixer":
+                W, lastf = F, None  # mikser çıkışında yukarı akıştaki gürültünün tamamı filtrelenmemiş
+            elif b.type == "filter" and idx > mixer_last:
+                W, lastf = 0.0, (b.f1, b.f2, b.rej)
+            else:
+                W += c
         if b.en:
             inv3 += lin(-(b.iip3 - G))
             inv2 += 10 ** (-(b.iip2 - G) / 20)
@@ -154,7 +209,7 @@ def cascade(D, chain, P):
                          P1c=-dbl(inv1) if inv1 > 0 else INF,
                          # bloğun kendi değerinin zincir girişine (anten portu) indirgenmiş hâli
                          ip1r=(ip1(b) - G) if (b.en and b.type in ("amp", "mixer", "adc", "drfm")) else INF,
-                         iip3r=(b.iip3 - G) if (b.en and b.get("iip3") is not None) else INF))
+                         iip3r=(b.iip3 - G) if (b.en and b.get("iip3") is not None) else INF, fold=fold))
         G += g
         if b.en and b.type == "mixer":
             f = abs(f - lo_of(b, P))
@@ -403,10 +458,12 @@ def analyse(D, view):
         stot = -10 * math.log10(10 ** (-b.snr / 10) + 10 ** (-sjit / 10))
         nB = b.pfs - stot - 10 * math.log10(b.fs * 1e9 / 2 / Bz)
         nChain = kTB + prev.NFc + prev.Gc
+        if row.fold is not None:
+            nChain += 10 * math.log10(1 + row.fold.rel)  # katlanan gürültü de zincir gürültüsüne dahil
         adc = Block(idx=ai, b=b, fin=row.f, sjit=sjit, stot=stot, enob=(stot - 1.76) / 6.02, nB=nB, nChain=nChain,
                     margin=nChain - nB, dNF=cas.NF - prev.NFc, Gb=prev.Gc, fsRef=b.pfs - prev.Gc,
                     spurRef=b.pfs - b.fixed - prev.Gc, drAdc=(b.pfs - prev.Gc) - MDS,
-                    nyq=int(row.f // (b.fs / 2)) + 1, level=run.totPin[ai], head=run.heads[ai])
+                    nyq=int(row.f // (b.fs / 2)) + 1, level=run.totPin[ai], head=run.heads[ai], fold=row.fold)
     return Block(view=view, chain=chain, cas=cas, N=N, MDS=MDS, MDSeff=MDS + run.extra, run=run, t0=t0,
                  passName=pass_name, sfdr3=sfdr3, sfdr2=sfdr2, sweep=sweep, pLim=pLim, pCmp=pCmp, pGh=pGh,
                  ghName=gh_name, cmpName=cmp_name, spur=spur, adc=adc, DR=(pCmp - 1 - MDS) if pCmp is not None else None)

@@ -28,9 +28,11 @@ FIELDS = {
                  ("iip3", "IIP3"), ("iip2", "IIP2")],
     "fft": [("N", "FFT noktası", "choice", NFFT), ("win", "Pencere", "choice", list(WINS))],
     "adc": [("fs", "fs (GSPS)"), ("n", "Bit"), ("snr", "SNR (dB)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
-            ("hd", "HD (dBc)"), ("fixed", "Sabit spur (dBc)")],
+            ("hd", "HD (dBc)"), ("fixed", "Sabit spur (dBc)"),
+            ("bw", "Analog giriş BW (GHz, -3 dB)"), ("fold", "Gürültü katlanması hesabı", "bool")],
     "drfm": [("fs", "fs (GSPS)"), ("n", "Bit"), ("snr", "SNR (dB)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
-             ("hd", "HD (dBc)"), ("fixed", "Sabit spur (dBc)"), ("mode", "Mod", "choice", ["max", "lin"]),
+             ("hd", "HD (dBc)"), ("fixed", "Sabit spur (dBc)"), ("bw", "Analog giriş BW (GHz, -3 dB)"),
+             ("fold", "Gürültü katlanması hesabı", "bool"), ("mode", "Mod", "choice", ["max", "lin"]),
              ("gain", "Kazanç (dB)"), ("dac", "DAC çıkışı (dBm)"), ("lat", "Gecikme (ns)")],
     "src": [("pout", "Çıkış (dBm)"), ("bn", "Bant (MHz)"), ("iip3", "IIP3"), ("iip2", "IIP2")],
     "atten": [("il", "Ekleme kaybı (dB)"), ("att", "Adım (dB)"), ("on", "Adım açık", "bool"), ("iip3", "IIP3"),
@@ -56,7 +58,7 @@ def fmt(v, d=1):
 def block_lines(D, b):
     t = b.type
     if t in ("amp", "mixer"):
-        out = [f"G: {fmt(b.g)} dB", f"NF: {fmt(b.nf)} dB", f"{'IP1dB' if b.get('p1ref', 'out') == 'in' else 'OP1dB'}: {fmt(b.p1)} dBm"]
+        out = [f"G: {fmt(b.g)} dB", f"NF: {fmt(b.nf, 2)} dB", f"{'IP1dB' if b.get('p1ref', 'out') == 'in' else 'OP1dB'}: {fmt(b.p1)} dBm"]
         if t == "mixer":
             out[0] = f"Dön. kazancı: {fmt(b.g)} dB"
         return out
@@ -78,7 +80,7 @@ def block_lines(D, b):
     if t == "bandatt":
         return [f"IL: {fmt(b.il)} dB", "kol att: " + ",".join(f"{x:g}" for x in b.att[:6])]
     if t in ("adc", "drfm"):
-        l = [f"Bit: {b.n}", f"fs: {b.fs:g} GSPS", f"Tam ölçek: {b.pfs:g} dBm"]
+        l = [f"{b.n} bit · {b.fs:g} GSPS", f"Tam ölçek: {b.pfs:g} dBm", f"Analog BW: {b.get('bw') or 0:g} GHz"]
         if t == "drfm":
             l.append(f"G: {b.gain:g} dB · DAC {b.dac:g}")
         return l
@@ -95,6 +97,10 @@ class App(tk.Tk):
         super().__init__()
         self.title("Receiver Cascade Tasarım Aracı")
         self.geometry(f"{int(self.winfo_screenwidth()*0.94)}x{int(self.winfo_screenheight()*0.88)}+10+10")
+        try:
+            self.state("zoomed")  # Windows: tam ekran (büyütülmüş pencere)
+        except tk.TclError:
+            pass
         self.D = Design()
         self.sel = None  # ('com'|'dr'|'jam', index)
         self.view = tk.StringVar(value="dr")
@@ -207,6 +213,10 @@ class App(tk.Tk):
         self.nb.add(self.t_jam, text="Jammer ayrıntı")
         self.t_gs = tk.Text(self.nb, font=("Consolas", 10), wrap="none")
         self.nb.add(self.t_gs, text="Gain-step testi")
+
+        # Varsayılan: yan panel kapalı (bloğa tıklayınca açılır), alt panel gizli
+        self.mid.forget(self.edit)
+        self.toggle_bottom()
 
     def _tree(self, cols):
         fr = ttk.Frame(self.nb)
@@ -367,7 +377,7 @@ class App(tk.Tk):
         if totals and ci is not None:
             r = A.cas.rows[ci]
             ga = self.D.P["grx"]
-            for j, s in enumerate((f"ΣG: {fmt(r.Gc)} dB", f"ΣNF: {fmt(r.NFc)} dB",
+            for j, s in enumerate((f"ΣG: {fmt(r.Gc)} dB", f"ΣNF: {fmt(r.NFc, 2)} dB",
                                    f"IIP3 (ind.): {fmt(r.iip3r - ga)} dBm", f"IP1dB (ind.): {fmt(r.ip1r - ga)} dBm")):
                 cv.create_text(x + 2, y + BH + 12 + 14 * j, anchor="w", font=self.f_small, fill="#556", text=s)
         cv.tag_bind(tg, "<Button-1>", lambda e, idx=idx: self.select(idx))
@@ -871,7 +881,7 @@ class App(tk.Tk):
             r = A.cas.rows[ci]
             out.append(f"Zincirdeki yeri: {ci + 1}. blok\nGiriş frekansı: {r.f:.2f} GHz\n"
                        f"Kazanç (bu frekansta): {fmt(r.g)} dB\n"
-                       f"ΣG: {fmt(r.Gc)} dB · ΣNF: {fmt(r.NFc)} dB\nIIP3 / IP1dB (bu blok, antenden önce): {fmt(r.iip3r - D.P['grx'])} / {fmt(r.ip1r - D.P['grx'])} dBm\nZincir toplamı bu bloğa kadar (antenden önce): ΣIIP3 {fmt(r.I3c - D.P['grx'])} · ΣIP1dB {fmt(r.P1c - D.P['grx'])} dBm\n"
+                       f"ΣG: {fmt(r.Gc)} dB · ΣNF: {fmt(r.NFc, 2)} dB\nIIP3 / IP1dB (bu blok, antenden önce): {fmt(r.iip3r - D.P['grx'])} / {fmt(r.ip1r - D.P['grx'])} dBm\nZincir toplamı bu bloğa kadar (antenden önce): ΣIIP3 {fmt(r.I3c - D.P['grx'])} · ΣIP1dB {fmt(r.P1c - D.P['grx'])} dBm\n"
                        f"Geçen sinyal: giriş {fmt(A.t0.pin[ci])} → çıkış {fmt(A.t0.pout[ci])} dBm")
         if ci >= 0 and b.type in ("amp", "mixer", "adc", "drfm"):
             bc = A.chain[ci]
@@ -902,6 +912,8 @@ class App(tk.Tk):
                   f"Kazanç (f0)      : {a.cas.G:7.1f} dB        NF (f0): {a.cas.NF:6.2f} dB",
                   f"MDS (antenden önce) : {a.MDS - D.P['grx']:7.1f} / {a.MDSeff - D.P['grx']:.1f} dBm etkin  [anten portunda {a.MDS:.1f}]  (B={D.P['B']:.3g} MHz, SNR={D.P['snr']:g} dB)",
                   f"IIP3 / IIP2 / IP1dB (antenden önce): {a.cas.IIP3 - g:.1f} / {a.cas.IIP2 - g:.1f} / {a.cas.P1 - g:.1f} dBm",
+                  *([f"ADC gürültü marjı : zincir {a.adc.nChain:.2f} dBm − ADC {a.adc.nB:.2f} dBm = {a.adc.margin:.2f} dB → ADC'nin NF'e toplam katkısı +{a.adc.dNF:.2f} dB (ayrıntı: ADC sekmesi)"]
+                    if a.adc else []),
                   f"SFDR3 / SFDR2    : {a.sfdr3:7.1f} / {a.sfdr2:.1f} dB   Sistem SFDR: {min(a.sfdr2, a.sfdr3):.1f} dB",
                   f"Sıkışmasız DR    : {fmt(a.DR)} dB (MDS'ten ilk sıkışmaya kadar)",
                   f"En kısıtlayıcı blok (IP1dB, indirgenmiş): {self._worst(a)}",
@@ -927,7 +939,7 @@ class App(tk.Tk):
         self.tv_cas.delete(*self.tv_cas.get_children())
         for i, b in enumerate(A.chain):
             r = A.cas.rows[i]
-            self.tv_cas.insert("", "end", values=(b.name, fmt(r.g), fmt(r.Gc), fmt(r.NFc), fmt(r.iip3r - self.D.P["grx"]), fmt(r.ip1r - self.D.P["grx"]), fmt(r.I3c - self.D.P["grx"]), fmt(r.P1c - self.D.P["grx"]), fmt(r.f, 2),
+            self.tv_cas.insert("", "end", values=(b.name, fmt(r.g), fmt(r.Gc), fmt(r.NFc, 2), fmt(r.iip3r - self.D.P["grx"]), fmt(r.ip1r - self.D.P["grx"]), fmt(r.I3c - self.D.P["grx"]), fmt(r.P1c - self.D.P["grx"]), fmt(r.f, 2),
                                                   fmt(A.t0.pin[i]), fmt(A.t0.pout[i]), fmt(A.run.heads[i])))
         self.tv_prod.delete(*self.tv_prod.get_children())
         for q in A.run.list:
@@ -1006,8 +1018,11 @@ class App(tk.Tk):
             s += [f"--- ADC ({A.view.upper()} kolu) ---",
                   f"Giriş frekansı {a.fin:.2f} GHz · Nyquist bölgesi {a.nyq}",
                   f"SNR_jitter {a.sjit:.1f} dB · SNR_toplam {a.stot:.1f} dB · ENOB {a.enob:.2f} bit",
-                  f"Zincirin ADC girişindeki gürültüsü {a.nChain:.1f} dBm vs ADC gürültüsü {a.nB:.1f} → marj {a.margin:.1f} dB",
-                  f"ADC'nin NF'e katkısı +{a.dNF:.2f} dB",
+                  f"Zincirin ADC girişindeki gürültüsü {a.nChain:.2f} dBm (katlanan dahil) vs ADC gürültüsü {a.nB:.2f} dBm → marj {a.margin:.2f} dB"
+                  f" ({'zincir baskın' if a.margin > 0 else 'ADC baskın'})",
+                  f"ADC'nin NF'e katkısı +{a.dNF:.2f} dB = kendi gürültüsü +{10 * math.log10(1 + 10 ** (-a.margin / 10)):.2f} dB"
+                  f" + katlanma +{a.dNF - 10 * math.log10(1 + 10 ** (-a.margin / 10)):.2f} dB",
+                  *self._fold_lines(a),
                   f"Tam ölçek (antenden önce) {a.fsRef - D.P["grx"]:.1f} dBm · sabit spur {a.spurRef - D.P["grx"]:.1f} dBm",
                   f"ADC dinamik aralığı (FS − MDS) {a.drAdc:.1f} dB · giriş seviyesi {a.level:.1f} dBm · "
                   f"kafa payı {fmt(a.head)} dB", ""]
@@ -1030,6 +1045,23 @@ class App(tk.Tk):
                         s.append(f"  {st.name:28s} giriş {st.pin:7.1f}  çıkış {st.pout:7.1f}  marj {fmt(st.mg)}")
                     s.append("")
         self._set_text(self.t_adc, "\n".join(s))
+
+    def _fold_lines(self, a):
+        fo, b = a.fold, a.b
+        if fo is None or not b.get("fold", True):
+            return ["Gürültü katlanması: kapalı"]
+        bw = b.get("bw") or 0
+        if bw <= b.fs / 2:
+            return [f"Gürültü katlanması: yok (analog BW {bw:g} GHz ≤ fs/2 = {b.fs / 2:g} GHz)"]
+        lf = fo.lastf
+        flt = f"IF'teki son filtre {lf[0]:g}–{lf[1]:g} GHz, dışında {lf[2]:g} dB" if lf else "ADC'den önce filtre YOK"
+        s = [f"Gürültü katlanması: analog BW {bw:g} GHz, fs {b.fs:g} GSPS → {bw / (b.fs / 2):.1f} Nyquist bölgesi; {flt}",
+             f"  ADC NF: taban {fo.nfb:.2f} dB → etkin {fo.nfe:.2f} dB (katlanma +{fo.pen:.2f} dB); "
+             f"ADC girişindeki zincir gürültüsüne +{10 * math.log10(1 + fo.rel):.2f} dB"]
+        if fo.imgs:
+            s.append("  Banda katlanan frekanslar (GHz, filtre bastırması): "
+                     + ", ".join(f"{fi:g} (-{rj:g} dB)" for fi, rj in fo.imgs))
+        return s
 
     def _jam_text(self):
         D, I, L, src = self.D, self.D.iso, self.loop, self.D.P["jsrc"]
