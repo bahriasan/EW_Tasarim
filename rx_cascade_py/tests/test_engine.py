@@ -54,7 +54,7 @@ def test_lo_leak_values():
     lk = E.lo_leak(D, mx)
     approx(lk.atIF - 0, lk.atIF)
     stages = {s.name: s for s in lk.st}
-    approx(stages["IF amplifikatörü"].mg, 50.5, 0.1)
+    approx(stages["IF amplifier"].mg, 50.5, 0.1)
     approx(lk.st[-1].pin, -75.5, 0.1)
 
 
@@ -109,6 +109,55 @@ def test_noise_folding():
     assert _fold(aaf=False, bw=1.5)[1].pen == 0
     # daha zayıf anti-alias filtre daha fazla katlanma verir
     assert _fold(rej=20, bw=20)[1].pen > _fold(rej=50, bw=20)[1].pen
+
+
+def test_probe():
+    D = Design()
+    A = E.analyse(D, "dr")
+    pr = [i for i, b in enumerate(A.chain) if b.get("probe")]
+    assert len(pr) == 1 and A.chain[pr[0]].name == "ADC"
+    v = E.probe_at(D, A, pr[0])
+    r = A.cas.rows[pr[0]]
+    approx(v.noise, -174 + 10 * math.log10(D.P["B"] * 1e6) + r.NFc + r.Gc)
+    approx(v.snr, v.sig - v.noise)
+    # ölçücü zinciri değiştirmez
+    for b in D.dr:
+        b.pop("probe", None)
+    B = E.analyse(D, "dr")
+    approx(B.cas.NF, A.cas.NF)
+    approx(B.cas.G, A.cas.G)
+
+
+def test_generic_blocks():
+    import json
+    D = Design()
+    assert [b.name for b in D.dr[:5]] == ["Coupler", "Attenuator", "Filter bank", "LNA", "Attenuator"]
+    assert [b.name for b in D.jam[:4]] == ["Coupler", "Filter bank", "LNA", "Attenuator"]
+    approx(D.cpl["s1"], 1.26, 0.01)
+    approx(D.cpl["s2"], 6.0)
+    approx(D.cpl["exc"], 0.7)
+    approx(E.cpl_other(1.2588), 6.0, 0.01)  # güç korunumu: 1. çıkış 1.26 dB ise 2. çıkış 6 dB
+    approx(E.cpl_other(6.0), 1.26, 0.01)
+    approx(E.gain_at(D, D.dr[0], 15), -1.96)  # 1. çıkış
+    approx(E.gain_at(D, D.jam[0], 15), -6.70)  # 2. çıkış
+    att = D.jam[3]
+    assert att.type == "atten"
+    approx(E.gain_at(D, att, 15), -0.5)
+    att.on, att.att = True, 5
+    approx(E.gain_at(D, att, 15), -5.5)
+    # eski kayıt biçimi (bandatt, thru/cpl, C/exc/swap) yüklenir
+    d = json.loads(D.to_json())
+    d["cpl"] = dict(c=6.0, exc=0.7, swap=False)
+    for b in d["jam"]:
+        if b["type"] == "atten":
+            b.update(type="bandatt", att=[0] * len(D.arms))
+    for b in d["dr"] + d["jam"]:
+        if b["type"] == "cplout":
+            b["port"] = "thru" if b["port"] == 1 else "cpl"
+    o = Design.from_json(json.dumps(d))
+    approx(E.cpl_loss(o, 1), 1.96, 0.01)
+    assert o.jam[3].type == "atten" and "perarm" not in o.jam[3]
+    assert o.dr[0].port == 1 and o.jam[0].port == 2
 
 
 if __name__ == "__main__":

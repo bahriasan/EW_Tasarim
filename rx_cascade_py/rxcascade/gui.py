@@ -14,14 +14,13 @@ from . import engine as E  # noqa: E402
 from .model import ANT, BAND_NAMES, NFFT, PRESETS, TYPELABEL, WINS, Design, adc_sync  # noqa: E402
 
 BW, BH, GAP, X0 = 156, 110, 50, 70
-ROW_DR, ROW_JAM = 34, 330
+ROW_DR, ROW_JAM = 34, 370
 FILL = dict(amp="#e3efe6", mixer="#fbe9cf", loss="#eceff4", filter="#e3ecf8", manifold="#e3ecf8", limiter="#efe2f4",
-            adc="#fdf0c8", drfm="#fdf0c8", fft="#dff0e6", src="#fbe3e3", atten="#eceff4", bandatt="#eceff4",
-            cplout="#eceff4")
+            adc="#fdf0c8", drfm="#fdf0c8", fft="#dff0e6", src="#fbe3e3", atten="#eceff4", cplout="#eceff4")
 
 FIELDS = {
     "loss": [("il", "Kayıp (dB)"), ("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
-    "cplout": [("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
+    "cplout": [("port", "Bu blok hangi çıkış", "choice", [1, 2]), ("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
     "filter": [("il", "Kayıp (dB)"), ("f1", "f1 (GHz)"), ("f2", "f2 (GHz)"), ("rej", "Reddetme (dB)"),
                ("iip3", "IIP3"), ("iip2", "IIP2")],
     "manifold": [("il", "Kayıp (dB)"), ("rej", "Reddetme (dB)"), ("auto", "Otomatik (f_DR'a göre)", "bool"),
@@ -35,9 +34,8 @@ FIELDS = {
              ("fold", "Gürültü katlanması hesabı", "bool"), ("mode", "Mod", "choice", ["max", "lin"]),
              ("gain", "Kazanç (dB)"), ("dac", "DAC çıkışı (dBm)"), ("lat", "Gecikme (ns)")],
     "src": [("pout", "Çıkış (dBm)"), ("bn", "Bant (MHz)"), ("iip3", "IIP3"), ("iip2", "IIP2")],
-    "atten": [("il", "Ekleme kaybı (dB)"), ("att", "Adım (dB)"), ("on", "Adım açık", "bool"), ("iip3", "IIP3"),
-              ("iip2", "IIP2")],
-    "bandatt": [("il", "Kayıp (dB)"), ("att", "Kol att. (virgüllü, dB)", "list"), ("iip3", "IIP3"), ("iip2", "IIP2")],
+    "atten": [("il", "Ekleme kaybı (dB)"), ("att", "Adım (dB)"), ("on", "Adım açık", "bool"),
+              ("iip3", "IIP3"), ("iip2", "IIP2")],
     "limiter": [("il", "Kayıp (dB)"), ("leak", "Sızıntı (dBm)"), ("iip3", "IIP3"), ("iip2", "IIP2")],
     "amp": [("g", "Kazanç (dB)"), ("nf", "NF (dB)"), ("p1", "P1dB (dBm)"), ("p1ref", "P1dB referansı (out=çıkış, in=giriş)", "choice", ["out", "in"]),
             ("iip3", "IIP3"), ("iip2", "IIP2"), ("riso", "Ters izolasyon (dB)")],
@@ -56,37 +54,46 @@ def fmt(v, d=1):
 
 
 def block_lines(D, b):
+    """Kutu içi satırlar: bloğa özgü değerler + (varsa) bloğun kendi IIP3'ü (kendi girişine göre)."""
+    pen = E.lo_pen(b) if b.type == "mixer" and b.en else 0
+    b = E.mix_eff(b)  # LO sürücüsü yetersizse hesaba giren (cezalı) değerler gösterilir: kutu, şema ve tablo aynı
+    out = _block_lines(D, b)
+    if pen > 0 and out:
+        out[0] += " ⚠LO"
+    if b.type not in ("fft", "src") and b.get("iip3") is not None and len(out) < 4:
+        out = out + [f"IIP3: {fmt(b.iip3)} dBm"]
+    return out
+
+
+def _block_lines(D, b):
     t = b.type
     if t in ("amp", "mixer"):
         out = [f"G: {fmt(b.g)} dB", f"NF: {fmt(b.nf, 2)} dB", f"{'IP1dB' if b.get('p1ref', 'out') == 'in' else 'OP1dB'}: {fmt(b.p1)} dBm"]
         if t == "mixer":
-            out[0] = f"Dön. kazancı: {fmt(b.g)} dB"
+            out[0] = f"Conv. gain: {fmt(b.g)} dB"
         return out
     if t == "manifold":
         rg = E.open_ranges(D, b)
         txt = ", ".join(f"{fmt(a)}–{fmt(c)}" for a, c in rg) + " GHz" if rg else "—"
-        return [f"IL: {fmt(b.il)} dB", "Geçen: " + txt, f"Reddet: {fmt(b.rej, 0)} dB"]
+        return [f"IL: {fmt(b.il)} dB", "Pass: " + txt, f"Reject: {fmt(b.rej, 0)} dB"]
     if t == "filter":
-        return [f"IL: {fmt(b.il)} dB", f"{fmt(b.f1)}–{fmt(b.f2)} GHz", f"Reddet: {fmt(b.rej, 0)} dB"]
+        return [f"IL: {fmt(b.il)} dB", f"{fmt(b.f1)}–{fmt(b.f2)} GHz", f"Reject: {fmt(b.rej, 0)} dB"]
     if t == "loss":
         return [f"IL: {fmt(b.il)} dB"]
     if t == "cplout":
-        return ["Ana (through)" if b.port == "thru" else "Bağlı (coupled)", f"Kayıp: {fmt(E.cpl_loss(D, b.port))} dB",
-                f"C = {fmt(D.cpl['c'])} dB"]
+        return [f"Output {b.port}", f"Loss: {fmt(E.cpl_loss(D, b.port), 2)} dB"]
     if t == "limiter":
-        return [f"IL: {fmt(b.il)} dB", f"Sızıntı: {fmt(b.leak, 0)} dBm"]
+        return [f"IL: {fmt(b.il)} dB", f"Leakage: {fmt(b.leak, 0)} dBm"]
     if t == "atten":
-        return [f"IL: {fmt(b.il)} dB", f"Adım: {fmt(b.att, 0)} dB ({'açık' if b.on else 'kapalı'})"]
-    if t == "bandatt":
-        return [f"IL: {fmt(b.il)} dB", "kol att: " + ",".join(f"{x:g}" for x in b.att[:6])]
+        return [f"IL: {fmt(b.il)} dB", f"Step: {fmt(b.att, 0)} dB ({'on' if b.on else 'off'})"]
     if t in ("adc", "drfm"):
-        l = [f"{b.n} bit · {b.fs:g} GSPS", f"Tam ölçek: {b.pfs:g} dBm", f"Analog BW: {b.get('bw') or 0:g} GHz"]
+        l = [f"{b.n} bit · {b.fs:g} GSPS", f"Full scale: {b.pfs:g} dBm", f"Analog BW: {b.get('bw') or 0:g} GHz"]
         if t == "drfm":
             l.append(f"G: {b.gain:g} dB · DAC {b.dac:g}")
         return l
     if t == "fft":
         i = E.fft_info(D, b)
-        return [f"FFT: {b.N} · {WINS[b.win][0]}", f"Bin: {i['bin']:.2f} MHz", f"Tespit BW: {i['bw']:.2f} MHz"]
+        return [f"FFT: {b.N} · {WINS[b.win][0]}", f"Bin: {i['bin']:.2f} MHz", f"Detection BW: {i['bw']:.2f} MHz"]
     if t == "src":
         return [f"Pout: {fmt(b.pout)} dBm", f"BW: {b.bn:g} MHz"]
     return []
@@ -102,6 +109,8 @@ class App(tk.Tk):
         except tk.TclError:
             pass
         self.D = Design()
+        self.designs = [dict(name="Design 1", D=self.D)]  # üstteki sekmeler: her biri bağımsız bir tasarım
+        self.cur = 0
         self.sel = None  # ('com'|'dr'|'jam', index)
         self.view = tk.StringVar(value="dr")
         self.A = {}
@@ -118,6 +127,7 @@ class App(tk.Tk):
         fm = tk.Menu(m, tearoff=0)
         fm.add_command(label="Aç…", command=self.load)
         fm.add_command(label="Kaydet…", command=self.save)
+        fm.add_command(label="Save this design (yeni sekme)", command=self.save_design)
         fm.add_separator()
         fm.add_command(label="Varsayılana dön", command=self.reset)
         m.add_cascade(label="Dosya", menu=fm)
@@ -127,6 +137,10 @@ class App(tk.Tk):
         im.add_command(label="Kaydedilen karşılaştırmayı sil", command=self.snap_clear)
         m.add_cascade(label="İzolasyon", menu=im)
         self.config(menu=m)
+
+        self.tabbar = ttk.Frame(self, padding=(4, 4, 4, 0))
+        self.tabbar.pack(fill="x")
+        self._draw_tabs()
 
         top = ttk.Frame(self, padding=4)
         top.pack(fill="x")
@@ -188,6 +202,7 @@ class App(tk.Tk):
         vs_.pack(side="right", fill="y")
         self.cv.pack(side="left", fill="both", expand=True)
         mid.add(cf, weight=1)
+        self._build_kv(cf)
 
         self.edit = ttk.LabelFrame(mid, text="Blok ayarları", padding=6, width=420)
         self.edit.pack_propagate(False)
@@ -197,7 +212,7 @@ class App(tk.Tk):
         paned.add(self.nb, weight=1)
         self.t_sum = tk.Text(self.nb, font=("Consolas", 10), wrap="none")
         self.nb.add(self.t_sum, text="Özet")
-        self.tv_cas = self._tree(["Blok", "G (dB)", "ΣG", "ΣNF", "IIP3 ind. (ant. önce)", "IP1dB ind. (ant. önce)", "ΣIIP3", "ΣIP1dB", "f (GHz)", "Giriş (dBm)", "Çıkış (dBm)", "P1dB marjı"])
+        self.tv_cas = self._tree(["Blok", "G (dB)", "ΣG", "ΣNF", "IIP3 in (ant. önce)", "IP1dB in (ant. önce)", "ΣIIP3", "ΣIIP2", "ΣIP1dB", "f (GHz)", "Giriş (dBm)", "Çıkış (dBm)", "P1dB marjı (dB)"])
         self.tv_prod = self._tree(["Ürün", "Frekans (GHz)", "Seviye (çıkış)", "Antenden önce ref. (dBm)", "MDS'e göre", "Bant içi"])
         self.nb.add(self.tv_cas.master, text="Blok döküm")
         self.nb.add(self.tv_prod.master, text="Ürünler")
@@ -218,6 +233,50 @@ class App(tk.Tk):
         self.mid.forget(self.edit)
         self.toggle_bottom()
 
+    def _build_kv(self, parent):
+        """Sağ altta, şemanın üstünde duran 'Key values' tablosu (başlığa tıklayınca açılır/kapanır)."""
+        self.kv = tk.Frame(parent, bg="#fffdf4", bd=1, relief="solid")
+        self.kv_open = True
+        self.kv_head = tk.Label(self.kv, text="Key values ▾", bg="#f3e6b8", font=("Segoe UI", 9, "bold"),
+                                anchor="w", padx=6, cursor="hand2")
+        self.kv_head.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.kv_head.bind("<Button-1>", lambda e: self._kv_toggle())
+        self.kv_rows = []
+        for i in range(7):
+            a = tk.Label(self.kv, bg="#fffdf4", font=("Segoe UI", 9), anchor="w", padx=6)
+            v = tk.Label(self.kv, bg="#fffdf4", font=("Consolas", 9, "bold"), anchor="e", padx=6)
+            a.grid(row=i + 1, column=0, sticky="w")
+            v.grid(row=i + 1, column=1, sticky="e")
+            self.kv_rows.append((a, v))
+        self.kv.place(relx=1.0, rely=1.0, x=-22, y=-22, anchor="se")
+
+    def _kv_toggle(self):
+        self.kv_open = not self.kv_open
+        self.kv_head.configure(text="Key values ▾" if self.kv_open else "Key values ▸")
+        for a, v in self.kv_rows:
+            for w in (a, v):
+                w.grid() if self.kv_open else w.grid_remove()
+
+    def _kv_update(self, a):
+        g = self.D.P["grx"]
+        inf = float("inf")
+
+        def lim(attr):
+            c = [(getattr(r, attr), b.name) for b, r in zip(a.chain, a.cas.rows) if getattr(r, attr) != inf]
+            if not c:
+                return "—", "—"
+            v, n = min(c)
+            return n, f"{v - g:.2f} dBm"
+        n1, v1 = lim("ip1r")
+        n3, v3 = lim("iip3r")
+        rows = [(f"P1dB limiter (in): {n1}", v1), (f"IIP3 limiter (in): {n3}", v3),
+                ("MDS (antenden önce)", f"{a.MDS - g:.2f} dBm"),
+                ("Total IIP3", f"{a.cas.IIP3 - g:.2f} dBm"), ("Total IIP2", f"{a.cas.IIP2 - g:.2f} dBm"),
+                ("Total gain", f"{a.cas.G:.2f} dB"), ("Total NF", f"{a.cas.NF:.2f} dB")]
+        for (la, lv), (t, v) in zip(self.kv_rows, rows):
+            la.configure(text=t)
+            lv.configure(text=v)
+
     def _tree(self, cols):
         fr = ttk.Frame(self.nb)
         tv = ttk.Treeview(fr, columns=cols, show="headings", height=8)
@@ -229,6 +288,68 @@ class App(tk.Tk):
         tv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         return tv
+
+    # ------------------------------------------------------------ tasarım sekmeleri
+    def _draw_tabs(self):
+        for w in self.tabbar.winfo_children():
+            w.destroy()
+        for i, d in enumerate(self.designs):
+            act = i == self.cur
+            fr = tk.Frame(self.tabbar, bg="#1d6fd8" if act else "#e3e8f0", padx=1, pady=1)
+            fr.pack(side="left", padx=(0, 3))
+            lb = tk.Label(fr, text=d["name"], bg=fr["bg"], fg="#fff" if act else "#223", padx=10, pady=3,
+                          font=("Segoe UI", 10, "bold" if act else "normal"), cursor="hand2")
+            lb.pack(side="left")
+            lb.bind("<Button-1>", lambda e, i=i: self.switch_design(i))
+            lb.bind("<Double-Button-1>", lambda e, i=i: self.rename_design(i))
+            if len(self.designs) > 1:
+                x = tk.Label(fr, text="✕", bg=fr["bg"], fg="#fff" if act else "#778", padx=4, cursor="hand2")
+                x.pack(side="left")
+                x.bind("<Button-1>", lambda e, i=i: self.close_design(i))
+        ttk.Button(self.tabbar, text="＋ Save this design", command=self.save_design).pack(side="left", padx=6)
+        ttk.Label(self.tabbar, text="(sekme adına çift tıkla: yeniden adlandır)", foreground="#889").pack(side="left")
+
+    def switch_design(self, i):
+        if i == self.cur:
+            return
+        self.apply_top()  # yazılmamış üst alan değerleri eski tasarıma işlensin
+        self.cur = i
+        self.D = self.designs[i]["D"]
+        self.sel = None
+        self._draw_tabs()
+        self.refresh_all()
+
+    def save_design(self):
+        """Mevcut tasarımın o anki değerleriyle bağımsız bir kopyasını yeni sekmede açar."""
+        self.apply_top()
+        name = simpledialog.askstring("Save this design", "Design name:", parent=self,
+                                      initialvalue=f"Design {len(self.designs) + 1}")
+        if not name or not name.strip():
+            return
+        cp = Design.from_json(self.D.to_json())
+        self.designs.append(dict(name=name.strip(), D=cp))
+        self.cur = len(self.designs) - 1
+        self.D = cp
+        self.sel = None
+        self._draw_tabs()
+        self.refresh_all()
+
+    def rename_design(self, i):
+        name = simpledialog.askstring("Rename design", "Design name:", parent=self, initialvalue=self.designs[i]["name"])
+        if name and name.strip():
+            self.designs[i]["name"] = name.strip()
+            self._draw_tabs()
+
+    def close_design(self, i):
+        if len(self.designs) < 2 or not messagebox.askyesno(
+                "Close design", f"'{self.designs[i]['name']}' kapatılsın mı? Kaydedilmemiş değişiklikler kaybolur."):
+            return
+        del self.designs[i]
+        self.cur = min(self.cur - (1 if i < self.cur else 0), len(self.designs) - 1)
+        self.D = self.designs[self.cur]["D"]
+        self.sel = None
+        self._draw_tabs()
+        self.refresh_all()
 
     # ------------------------------------------------------------ üst parametreler
     def sync_top(self):
@@ -370,17 +491,52 @@ class App(tk.Tk):
         wmax = BW - 16
         cv.create_text(x + 8, y + 11, anchor="w", text=self._fit(b.name, self.f_bold, wmax), font=self.f_bold, tags=tg)
         cv.create_text(x + 8, y + 27, anchor="w", fill="#667", font=self.f_small, tags=tg,
-                       text=self._fit(TYPELABEL.get(b.type, b.type) + ("" if b.en else " (kapalı)"), self.f_small, wmax))
+                       text=self._fit(TYPELABEL.get(b.type, b.type) + ("" if b.en else " (off)"), self.f_small, wmax))
         for j, ln in enumerate(block_lines(D, b)[:4]):
             cv.create_text(x + 8, y + 46 + j * 15, anchor="w", text=self._fit(ln, self.f_small, wmax),
                            font=self.f_small, tags=tg)
+        if ci is not None and b.get("probe"):
+            self._probe_box(b, x, y, A, ci, tg)
         if totals and ci is not None:
             r = A.cas.rows[ci]
             ga = self.D.P["grx"]
             for j, s in enumerate((f"ΣG: {fmt(r.Gc)} dB", f"ΣNF: {fmt(r.NFc, 2)} dB",
-                                   f"IIP3 (ind.): {fmt(r.iip3r - ga)} dBm", f"IP1dB (ind.): {fmt(r.ip1r - ga)} dBm")):
+                                   f"ΣIIP3: {fmt(r.I3c - ga)} dBm", f"ΣIIP2: {fmt(r.I2c - ga)} dBm",
+                                   f"IIP3 (in): {fmt(r.iip3r - ga)} dBm", f"IP1dB (in): {fmt(r.ip1r - ga)} dBm")):
                 cv.create_text(x + 2, y + BH + 12 + 14 * j, anchor="w", font=self.f_small, fill="#556", text=s)
         cv.tag_bind(tg, "<Button-1>", lambda e, idx=idx: self.select(idx))
+
+    def _probe_box(self, b, x, y, A, ci, tg):
+        """Ölçücü: bloğun çıkış hattına paralel bağlı, aşağı sarkan okuma kutusu (zincire etkisi yok).
+        Satırlara tıklayınca gösterilen değerler açılıp kapanır, ✕ ölçücüyü siler."""
+        cv = self.cv
+        p = b.probe
+        v = E.probe_at(self.D, A, ci)
+        items = (("sig", "Signal", f"{fmt(v.sig, 2)} dBm"), ("noise", "Noise", f"{fmt(v.noise, 2)} dBm"),
+                 ("snr", "SNR", f"{fmt(v.snr, 2)} dB"))
+        xc, ym = x + BW + GAP / 2, y + BH / 2
+        top = y + BH + 96
+        cv.create_line(xc, ym, xc, top, fill="#b07a1a", width=2, dash=(4, 3), tags=tg)
+        cv.create_oval(xc - 4, ym - 4, xc + 4, ym + 4, fill="#b07a1a", outline="", tags=tg)
+        self._rrect(xc - 76, top, xc + 76, top + 22 + 15 * len(items) + 4, r=8, fill="#fff6dd", outline="#b07a1a", tags=tg)
+        cv.create_text(xc - 70, top + 10, anchor="w", text="Sink", font=self.f_bold, fill="#8a5d0f", tags=tg)
+        rm = f"{tg}_prx"
+        cv.create_text(xc + 66, top + 10, text="✕", font=self.f_bold, fill="#a33", tags=rm)
+        cv.tag_bind(rm, "<Button-1>", lambda e, b=b: self._probe_remove(b))
+        for j, (k, name, val) in enumerate(items):
+            on = bool(p.get(k))
+            t = f"{tg}_pr_{k}"
+            cv.create_text(xc - 70, top + 27 + 15 * j, anchor="w", font=self.f_small, tags=t,
+                           fill="#000" if on else "#999", text=("☑ " if on else "☐ ") + f"{name}: {val}" if on else f"☐ {name}")
+            cv.tag_bind(t, "<Button-1>", lambda e, b=b, k=k: self._probe_toggle(b, k))
+
+    def _probe_toggle(self, b, k):
+        b.probe[k] = not b.probe.get(k)
+        self.draw()
+
+    def _probe_remove(self, b):
+        b.pop("probe", None)
+        self.refresh_all()
 
     def _arrow(self, pts, label=None, lx=None, ly=None):
         self.cv.create_line(*pts, arrow="last", fill="#556", width=2)
@@ -623,7 +779,7 @@ class App(tk.Tk):
         D, cv = self.D, self.cv
         R = E.lo_range(D, b)
         L = b["lo"]
-        ly = y + BH + 64 if view == "dr" else y - 104
+        ly = y + BH + 94 if view == "dr" else y - 120
         sel = self.sel == idx + ("lo",)
         tg = f"lo_{idx[0]}_{idx[1]}"
         self._rrect(x + 4, ly, x + BW - 4, ly + 54, r=8, fill="#fff6e5", outline="#1d6fd8" if sel else "#e1b86a",
@@ -787,28 +943,53 @@ class App(tk.Tk):
         D = self.D
         fr = ttk.LabelFrame(self.edit, text="Giriş kuplörü (tek eleman, 2 çıkış)", padding=4)
         fr.pack(fill="x", pady=4)
-        vs = {}
-        for k, l in (("c", "Bağlama C (dB)"), ("exc", "Fazla kayıp (dB)")):
+        vs, busy = {}, [False]
+        for k, l in (("exc", "Ortak kayıp (dB)"), ("s1", "1. çıkış bölme (dB)"), ("s2", "2. çıkış bölme (dB)")):
             r = ttk.Frame(fr)
             r.pack(fill="x")
-            ttk.Label(r, text=l, width=18).pack(side="left")
-            v = tk.StringVar(value=f"{D.cpl[k]:g}")
+            ttk.Label(r, text=l, width=19).pack(side="left")
+            v = tk.StringVar(value=f"{D.cpl[k]:.2f}".rstrip("0").rstrip("."))
             ttk.Entry(r, textvariable=v, width=8).pack(side="left")
             vs[k] = v
-        sw = tk.BooleanVar(value=D.cpl["swap"])
-        ttk.Checkbutton(fr, text="Çıkışları değiştir (DR ↔ jammer)", variable=sw).pack(anchor="w")
+
+        def num(k):
+            try:
+                return float(vs[k].get().replace(",", "."))
+            except ValueError:
+                return None
+
+        def link(src, dst):  # biri değişince diğerini güç korunumundan yaz: 10^(-a/10) + 10^(-b/10) = 1
+            def cb(*_):
+                if busy[0]:
+                    return
+                x = num(src)
+                if x is None or x <= 0.01:
+                    return
+                busy[0] = True
+                vs[dst].set(f"{E.cpl_other(x):.2f}".rstrip("0").rstrip("."))
+                busy[0] = False
+            vs[src].trace_add("write", cb)
+
+        link("s1", "s2")
+        link("s2", "s1")
+        info = ttk.Label(fr, foreground="#667")
+
+        def show():
+            info.config(text=f"Toplam kayıp: 1. çıkış {E.cpl_loss(D, 1):.2f} dB · 2. çıkış {E.cpl_loss(D, 2):.2f} dB")
 
         def ap():
-            try:
-                D.cpl["c"], D.cpl["exc"] = float(vs["c"].get()), float(vs["exc"].get())
-            except ValueError:
+            e, a = num("exc"), num("s1")
+            if e is None or a is None or a <= 0.01:
                 return
-            D.cpl["swap"] = sw.get()
+            D.cpl["exc"], D.cpl["s1"], D.cpl["s2"] = e, a, E.cpl_other(a)
             self.refresh_all()
 
         ttk.Button(fr, text="Kuplörü uygula", command=ap).pack(anchor="w")
-        ttk.Label(fr, text=f"DR çıkışı: {E.cpl_loss(D, 'thru'):.2f} dB kayıp\n"
-                           f"Jammer çıkışı: {E.cpl_loss(D, 'cpl'):.2f} dB kayıp").pack(anchor="w")
+        show()
+        info.pack(anchor="w")
+        ttk.Label(fr, text="Biri yazılınca diğeri otomatik hesaplanır.\n"
+                           "Hangi bloğun hangi çıkışı kullandığı blokta 'Bu blok hangi çıkış' ile seçilir.",
+                  foreground="#667").pack(anchor="w")
 
     def _insert_bar(self):
         fr = ttk.LabelFrame(self.edit, text="Zinciri düzenle", padding=4)
@@ -816,9 +997,18 @@ class App(tk.Tk):
         cb = ttk.Combobox(fr, values=list(PRESETS), state="readonly", width=34)
         cb.current(0)
         cb.pack(anchor="w")
+        sb = self.block_of(self.sel) if self.sel is not None and len(self.sel) == 2 else None
+        self.out_var = tk.StringVar(value=self.OUTS[0])
+        if sb is not None and sb.type == "cplout":  # kuplörün hangi çıkışına ekleneceği
+            ro = ttk.Frame(fr)
+            ro.pack(anchor="w", pady=2)
+            ttk.Label(ro, text="Kuplör çıkışı:").pack(side="left")
+            ttk.Combobox(ro, textvariable=self.out_var, values=self.OUTS, state="readonly", width=22).pack(side="left", padx=4)
         r = ttk.Frame(fr)
         r.pack(anchor="w", pady=2)
         ttk.Button(r, text="Sonrasına ekle", command=lambda: self.add_block(cb.get())).pack(side="left")
+        if sb is not None and not sb.get("probe"):
+            ttk.Button(r, text="Sink ekle", command=self.add_probe).pack(side="left", padx=4)
         ttk.Button(r, text="◀", width=3, command=lambda: self.move(-1)).pack(side="left", padx=2)
         ttk.Button(r, text="▶", width=3, command=lambda: self.move(1)).pack(side="left")
         ttk.Button(r, text="Sil", command=self.delete).pack(side="left", padx=4)
@@ -828,9 +1018,21 @@ class App(tk.Tk):
             return None
         return {"com": self.D.common, "dr": self.D.dr, "jam": self.D.jam}[self.sel[0]]
 
+    def add_probe(self):
+        b = self.block_of(self.sel) if self.sel is not None and len(self.sel) == 2 else None
+        if b is not None:
+            b["probe"] = dict(sig=True, noise=True, snr=False)
+            self.refresh_all()
+
+    OUTS = ["1. çıkış", "2. çıkış"]
+
     def add_block(self, preset):
         lst = self._list_of()
-        if lst is None:
+        sb = self.block_of(self.sel) if self.sel is not None and len(self.sel) == 2 else None
+        if sb is not None and sb.type == "cplout" and self.out_var.get() == self.OUTS[1]:
+            kind, lst = "jam", self.D.jam  # 2. çıkış: jammer kolunun başına (kuplör bloğundan sonra) ekle
+            i = 0 if self.D.jam and self.D.jam[0].type == "cplout" else -1
+        elif lst is None:
             kind, i = "dr", len(self.D.dr) - 1
             lst = self.D.dr
         else:
@@ -881,7 +1083,7 @@ class App(tk.Tk):
             r = A.cas.rows[ci]
             out.append(f"Zincirdeki yeri: {ci + 1}. blok\nGiriş frekansı: {r.f:.2f} GHz\n"
                        f"Kazanç (bu frekansta): {fmt(r.g)} dB\n"
-                       f"ΣG: {fmt(r.Gc)} dB · ΣNF: {fmt(r.NFc, 2)} dB\nIIP3 / IP1dB (bu blok, antenden önce): {fmt(r.iip3r - D.P['grx'])} / {fmt(r.ip1r - D.P['grx'])} dBm\nZincir toplamı bu bloğa kadar (antenden önce): ΣIIP3 {fmt(r.I3c - D.P['grx'])} · ΣIP1dB {fmt(r.P1c - D.P['grx'])} dBm\n"
+                       f"ΣG: {fmt(r.Gc)} dB · ΣNF: {fmt(r.NFc, 2)} dB\nIIP3 / IP1dB (in, bu blok, antenden önce): {fmt(r.iip3r - D.P['grx'])} / {fmt(r.ip1r - D.P['grx'])} dBm\nZincir toplamı bu bloğa kadar (antenden önce): ΣIIP3 {fmt(r.I3c - D.P['grx'])} · ΣIIP2 {fmt(r.I2c - D.P['grx'])} · ΣIP1dB {fmt(r.P1c - D.P['grx'])} dBm\n"
                        f"Geçen sinyal: giriş {fmt(A.t0.pin[ci])} → çıkış {fmt(A.t0.pout[ci])} dBm")
         if ci >= 0 and b.type in ("amp", "mixer", "adc", "drfm"):
             bc = A.chain[ci]
@@ -904,6 +1106,7 @@ class App(tk.Tk):
     def refresh_results(self):
         A = self.A[self.view.get()]
         D = self.D
+        self._kv_update(A)
         s = []
         g = D.P["grx"]
         for nm, key in (("DR KOLU", "dr"), ("JAMMER KOLU", "jam")):
@@ -911,12 +1114,13 @@ class App(tk.Tk):
             s += [f"=== {nm} ===",
                   f"Kazanç (f0)      : {a.cas.G:7.1f} dB        NF (f0): {a.cas.NF:6.2f} dB",
                   f"MDS (antenden önce) : {a.MDS - D.P['grx']:7.1f} / {a.MDSeff - D.P['grx']:.1f} dBm etkin  [anten portunda {a.MDS:.1f}]  (B={D.P['B']:.3g} MHz, SNR={D.P['snr']:g} dB)",
-                  f"IIP3 / IIP2 / IP1dB (antenden önce): {a.cas.IIP3 - g:.1f} / {a.cas.IIP2 - g:.1f} / {a.cas.P1 - g:.1f} dBm",
+                  f"ΣIIP3 (zincir, antenden önce): {a.cas.IIP3 - g:.2f} dBm",
+                  f"IIP2 / IP1dB (antenden önce): {a.cas.IIP2 - g:.1f} / {a.cas.P1 - g:.1f} dBm",
                   *([f"ADC gürültü marjı : zincir {a.adc.nChain:.2f} dBm − ADC {a.adc.nB:.2f} dBm = {a.adc.margin:.2f} dB → ADC'nin NF'e toplam katkısı +{a.adc.dNF:.2f} dB (ayrıntı: ADC sekmesi)"]
                     if a.adc else []),
                   f"SFDR3 / SFDR2    : {a.sfdr3:7.1f} / {a.sfdr2:.1f} dB   Sistem SFDR: {min(a.sfdr2, a.sfdr3):.1f} dB",
                   f"Sıkışmasız DR    : {fmt(a.DR)} dB (MDS'ten ilk sıkışmaya kadar)",
-                  f"En kısıtlayıcı blok (IP1dB, indirgenmiş): {self._worst(a)}",
+                  f"En kısıtlayıcı blok (IP1dB, in): {self._worst(a)}",
                   "Seviyeler antenden önce (dBm):",
                   f"  ilk sıkışma/doyma : {fmt(a.pCmp - g if a.pCmp is not None else None)}  ({a.cmpName or '—'})",
                   f"  limiter devreye   : {fmt(a.pLim - g if a.pLim is not None else None)}",
@@ -939,7 +1143,7 @@ class App(tk.Tk):
         self.tv_cas.delete(*self.tv_cas.get_children())
         for i, b in enumerate(A.chain):
             r = A.cas.rows[i]
-            self.tv_cas.insert("", "end", values=(b.name, fmt(r.g), fmt(r.Gc), fmt(r.NFc, 2), fmt(r.iip3r - self.D.P["grx"]), fmt(r.ip1r - self.D.P["grx"]), fmt(r.I3c - self.D.P["grx"]), fmt(r.P1c - self.D.P["grx"]), fmt(r.f, 2),
+            self.tv_cas.insert("", "end", values=(b.name, fmt(r.g), fmt(r.Gc), fmt(r.NFc, 2), fmt(r.iip3r - self.D.P["grx"]), fmt(r.ip1r - self.D.P["grx"]), fmt(r.I3c - self.D.P["grx"]), fmt(r.I2c - self.D.P["grx"]), fmt(r.P1c - self.D.P["grx"]), fmt(r.f, 2),
                                                   fmt(A.t0.pin[i]), fmt(A.t0.pout[i]), fmt(A.run.heads[i])))
         self.tv_prod.delete(*self.tv_prod.get_children())
         for q in A.run.list:
@@ -1081,7 +1285,7 @@ class App(tk.Tk):
                 s.append(f"  {a:12s}" + "".join(f"{L.mat[i][j].mn:12.1f} ({L.mat[i][j].fm:5.2f} GHz)" for j in range(3)))
             s += ["", "Marj = izolasyon − (zincir kazancı + anten kazançları + sıcaklık + dalgalanma).",
                   "Bir RX anteninin aldığı sinyal hangi TX antenine yönlendirilirse o TX→RX izolasyonu döngüyü kapatır.",
-                  "Bant bazlı kazanç dalgalanması için Banda özel attenuator, izolasyon sapmaları için İzolasyon menüsü."]
+                  "Bant bazlı kazanç dalgalanması için Attenuator (FPGA ile frekansa göre ayarlanan değer), izolasyon sapmaları için İzolasyon menüsü."]
         elif src == "drfm":
             J = self.jd
             if not J or not J.b:
@@ -1151,11 +1355,13 @@ class App(tk.Tk):
         if p:
             with open(p, encoding="utf-8") as f:
                 self.D = Design.from_json(f.read())
+            self.designs[self.cur]["D"] = self.D
             self.sel = None
             self.refresh_all()
 
     def reset(self):
         self.D = Design()
+        self.designs[self.cur]["D"] = self.D
         self.sel = None
         self.refresh_all()
 

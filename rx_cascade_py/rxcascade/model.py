@@ -23,48 +23,63 @@ SPUR0 = [[35, 0, 60, 45, 65, 55], [70, 58, 70, 62, 78, 72], [85, 72, 85, 68, 88,
 
 P = lambda **k: k  # noqa: E731
 PRESETS = {
-    "Anten kablosu / pasif kayıp": P(type="loss", il=1.0, iip3=50, iip2=80),
+    "Antenna cable / passive loss": P(type="loss", il=1.0, iip3=50, iip2=80),
     "Switch": P(type="loss", il=1.5, iip3=40, iip2=70),
-    "Bölücü": P(type="loss", il=3.5, iip3=50, iip2=80),
-    "Kuplör çıkışı: ana kol (DR)": P(type="cplout", port="thru", iip3=50, iip2=80),
-    "Kuplör çıkışı: bağlı kol (jammer)": P(type="cplout", port="cpl", iip3=50, iip2=80),
-    "Band geçiren filtre": P(type="filter", il=1.0, f1=14, f2=16, rej=50, iip3=50, iip2=80),
-    "YIG band geçiren": P(type="filter", il=3.0, f1=14.5, f2=15.5, rej=60, iip3=20, iip2=50),
-    "IF filtresi": P(type="filter", il=2.0, f1=1.5, f2=2.5, rej=50, iip3=50, iip2=80),
-    "Filter bank (ayarlanabilir kol genişliği)": P(type="manifold", il=2.0, rej=40, auto=True, iip3=35, iip2=65),
-    "Dijital kanalizör (FFT)": P(type="fft", N=512, win="hann", iip3=99, iip2=99),
+    "Splitter": P(type="loss", il=3.5, iip3=50, iip2=80),
+    "Coupler": P(type="cplout", port=1, iip3=50, iip2=80),
+    "Bandpass filter": P(type="filter", il=1.0, f1=14, f2=16, rej=50, iip3=50, iip2=80),
+    "YIG bandpass": P(type="filter", il=3.0, f1=14.5, f2=15.5, rej=60, iip3=20, iip2=50),
+    "IF filter": P(type="filter", il=2.0, f1=1.5, f2=2.5, rej=50, iip3=50, iip2=80),
+    "Filter bank": P(type="manifold", il=2.0, rej=40, auto=True, iip3=35, iip2=65),
+    "Digital channelizer (FFT)": P(type="fft", N=512, win="hann", iip3=99, iip2=99),
     "ADC": P(type="adc", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True),
-    "DRFM çekirdeği (ADC→bellek→DAC)": P(type="drfm", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True,
+    "DRFM core (ADC→memory→DAC)": P(type="drfm", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True,
                                          mode="max", gain=30, dac=8, lat=50),
     "Noise oscillator (NO)": P(type="src", pout=0, bn=2000, iip3=60, iip2=90),
-    "Adım attenuator (gain testi)": P(type="atten", il=1.0, att=2, on=False, iip3=35, iip2=65),
-    "Banda özel attenuator (6 kol)": P(type="bandatt", il=0.5, att=[0] * 6, iip3=40, iip2=70),
-    "Limiter (PIN)": P(type="limiter", il=0.8, leak=12, iip3=30, iip2=50),
-    "LNA (geniş bant)": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15),
-    "Amplifikatör": P(type="amp", g=25, nf=6, p1=15, iip3=0, iip2=20),
-    "IF amplifikatörü": P(type="amp", g=25, nf=4, p1=27, iip3=27, iip2=45),
-    "Mikser (ayarlı LO)": P(type="mixer", g=-7, nf=7.5, p1=10, iip3=15, iip2=35, lop=13,
+    "Attenuator": P(type="atten", il=1.0, att=2, on=False, iip3=35, iip2=65),
+    "Limiter": P(type="limiter", il=0.8, leak=12, iip3=30, iip2=50),
+    "LNA": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15),
+    "Amplifier": P(type="amp", g=25, nf=6, p1=15, iip3=0, iip2=20),
+    "IF amplifier": P(type="amp", g=25, nf=4, p1=27, iip3=27, iip2=45),
+    "Mixer (tunable LO)": P(type="mixer", g=-7, nf=7.5, p1=10, iip3=15, iip2=35, lop=13,
                             lo=dict(follow=True, side="low", ifc=2, val=13, rangeAuto=True, min=4, max=16, pw=13),
                             spur=SPUR0),
-    "Kanal amplifikatörü (sabit kazanç)": P(type="amp", g=14, nf=6, p1=20, iip3=15, iip2=35),
-    "Sürücü amplifikatör": P(type="amp", g=15, nf=6, p1=30, iip3=25, iip2=45),
+    "Channel amplifier (fixed gain)": P(type="amp", g=14, nf=6, p1=20, iip3=15, iip2=35),
+    "Driver amplifier": P(type="amp", g=15, nf=6, p1=30, iip3=25, iip2=45),
     "MPM (SSPA + TWT)": P(type="amp", g=30, nf=25, p1=50, iip3=28, iip2=50),
-    "MPM çıkışı + kablo + TX anteni": P(type="loss", il=3.0, iip3=60, iip2=90),
+    "MPM output + cable + TX antenna": P(type="loss", il=3.0, iip3=60, iip2=90),
 }
 
 BANDADJ = [
     dict(m=1, a={}),
-    dict(m=1.4, a={"LNA (geniş bant)": (-3, 1, -1), "Amplifikatör": (-3, 1, -1), "Mikser (ayarlı LO)": (-1, 1, -1),
-                   "Kanal amplifikatörü (sabit kazanç)": (-2, 1, -1), "Sürücü amplifikatör": (-2, 1, -2),
+    dict(m=1.4, a={"LNA": (-3, 1, -1), "Amplifier": (-3, 1, -1), "Mixer (tunable LO)": (-1, 1, -1),
+                   "Channel amplifier (fixed gain)": (-2, 1, -1), "Driver amplifier": (-2, 1, -2),
                    "MPM (SSPA + TWT)": (-2, 2, -3)}),
-    dict(m=1.8, a={"LNA (geniş bant)": (-6, 2.5, -2), "Amplifikatör": (-6, 2.5, -2), "Mikser (ayarlı LO)": (-2.5, 2.5, -2),
-                   "Kanal amplifikatörü (sabit kazanç)": (-4, 2.5, -2), "Sürücü amplifikatör": (-4, 2.5, -4),
+    dict(m=1.8, a={"LNA": (-6, 2.5, -2), "Amplifier": (-6, 2.5, -2), "Mixer (tunable LO)": (-2.5, 2.5, -2),
+                   "Channel amplifier (fixed gain)": (-4, 2.5, -2), "Driver amplifier": (-4, 2.5, -4),
                    "MPM (SSPA + TWT)": (-4, 4, -6)}),
 ]
 
-TYPELABEL = dict(fft="dijital", cplout="kuplör çıkışı", drfm="DRFM", src="kaynak", adc="ADC", loss="pasif",
-                 bandatt="banda özel att.", filter="filtre", manifold="filter bank", atten="attenuator",
-                 limiter="limiter", amp="aktif", mixer="mikser")
+# Eski kayıtlardaki ön ayar adları (JSON uyumluluğu)
+PK_RENAME = {"Kuplör çıkışı: ana kol (DR)": "Coupler", "Kuplör çıkışı: bağlı kol (jammer)": "Coupler",
+             "Adım attenuator (gain testi)": "Attenuator", "Banda özel attenuator (6 kol)": "Attenuator",
+             "Filter bank (ayarlanabilir kol genişliği)": "Filter bank", "LNA (geniş bant)": "LNA",
+             "Limiter (PIN)": "Limiter", "Attn.": "Attenuator"}
+TR_EN = {"Anten kablosu / pasif kayıp": "Antenna cable / passive loss", "Anten kablosu": "Antenna cable", "Bölücü": "Splitter", "Kuplör": "Coupler", "Band geçiren filtre": "Bandpass filter", "YIG band geçiren": "YIG bandpass", "IF filtresi": "IF filter", "Dijital kanalizör (FFT)": "Digital channelizer (FFT)", "DRFM çekirdeği (ADC→bellek→DAC)": "DRFM core (ADC→memory→DAC)", "Amplifikatör": "Amplifier", "IF amplifikatörü": "IF amplifier", "Mikser (ayarlı LO)": "Mixer (tunable LO)", "Kanal amplifikatörü (sabit kazanç)": "Channel amplifier (fixed gain)", "Sürücü amplifikatör": "Driver amplifier", "MPM çıkışı + kablo + TX anteni": "MPM output + cable + TX antenna", "Anti-alias filtresi": "Anti-alias filter", "FFT kanalizör (FPGA)": "FFT channelizer (FPGA)", "Sürücü": "Driver", "TX çıkışı": "TX output", "Mikser (aşağı)": "Mixer (down)", "Mod anahtarı": "Mode switch", "Kanal amp.": "Channel amp."}
+NAME_RENAME = {"Kuplör (DR)": "Coupler", "Kuplör (jammer)": "Coupler", "Filter bank (DR)": "Filter bank",
+               "Filter bank (jammer)": "Filter bank", "LNA (DR)": "LNA", "LNA (jammer)": "LNA", "Gain-step att.": "Attenuator",
+               "AGC att. (ADC koruma)": "Attenuator", "Banda att.": "Attenuator", "Attn.": "Attenuator",
+               "IF filtresi (mikser çıkışı)": "IF filter", "Limiter (PIN)": "Limiter",
+               "Kuplör çıkışı: ana kol (DR)": "Coupler", "Kuplör çıkışı: bağlı kol (jammer)": "Coupler",
+               "Adım attenuator (gain testi)": "Attenuator", "Banda özel attenuator (6 kol)": "Attenuator",
+               "Filter bank (ayarlanabilir kol genişliği)": "Filter bank", "LNA (geniş bant)": "LNA"}
+# Kuplör: 1. ve 2. çıkışın ideal bölme kaybı (10^(-a/10) + 10^(-b/10) = 1) + ortak kayıp
+CPL_BASE = (-10 * math.log10(1 - 10 ** (-6 / 10)), 6.0)  # 1.26 / 6.0 dB
+CPL_EXC = 0.7
+
+TYPELABEL = dict(fft="digital", cplout="coupler", drfm="DRFM", src="source", adc="ADC", loss="passive",
+                 filter="filter", manifold="filter bank", atten="attenuator",
+                 limiter="limiter", amp="active", mixer="mixer")
 
 
 def adc_sync(b):
@@ -94,22 +109,22 @@ class Design:
         self.tune_f = None
         self.P = dict(f0=15.0, gtx=6.0, grx=6.0, B=10.0, snr=10.0, bwi=1.0, armW=1.0, jsrc="rep")
         self.sigs = [dict(id=1, f=15.0, p=-70.0, en=True, mode="level", erp=60.0, dist=10.0, loss=0.0)]
-        self.cpl = dict(c=6.0, exc=0.7, swap=False)
+        self.cpl = dict(s1=round(CPL_BASE[0], 2), s2=CPL_BASE[1], exc=CPL_EXC)
         self.set_arms(1.0)
         self.jstore = dict(rep=None, drfm=None, no=None)
-        self.common = [self.mk("Anten kablosu / pasif kayıp", name="Anten kablosu"), self.mk("Limiter (PIN)")]
+        self.common = [self.mk("Antenna cable / passive loss", name="Antenna cable"), self.mk("Limiter")]
         self.dr = [
-            self.mk("Kuplör çıkışı: ana kol (DR)", name="Kuplör (DR)"),
-            self.mk("Adım attenuator (gain testi)", name="Gain-step att."),
-            self.mk("Filter bank (ayarlanabilir kol genişliği)", name="Filter bank (DR)"),
-            self.mk("LNA (geniş bant)", name="LNA (DR)"),
-            self.mk("Adım attenuator (gain testi)", name="AGC att. (ADC koruma)", att=24),
-            self.mk("Mikser (ayarlı LO)"),
-            self.mk("IF filtresi", name="IF filtresi (mikser çıkışı)", f1=1, f2=3, il=1.5, rej=40),
-            self.mk("IF amplifikatörü"),
-            self.mk("IF filtresi", name="Anti-alias filtresi"),
-            self.mk("ADC"),
-            self.mk("Dijital kanalizör (FFT)", name="FFT kanalizör (FPGA)"),
+            self.mk("Coupler", port=1),
+            self.mk("Attenuator"),
+            self.mk("Filter bank"),
+            self.mk("LNA"),
+            self.mk("Attenuator", att=24),  # ADC koruması (AGC)
+            self.mk("Mixer (tunable LO)"),
+            self.mk("IF filter", f1=1, f2=3, il=1.5, rej=40),
+            self.mk("IF amplifier"),
+            self.mk("IF filter", name="Anti-alias filter"),
+            self.mk("ADC", probe=dict(sig=True, noise=True, snr=False)),  # ölçücü (sink): ADC çıkışı
+            self.mk("Digital channelizer (FFT)", name="FFT channelizer (FPGA)"),
         ]
         self.jam = self.jam_template("rep")
         self.iso = dict(m=[[80, 85, 90], [85, 80, 90], [90, 90, 85]], off=[0] * len(self.arms),
@@ -125,8 +140,6 @@ class Design:
         b.update(extra)
         if b.type == "manifold":
             b["arms"] = [1] * len(self.arms)
-        if b.type == "bandatt":
-            b["att"] = [0] * len(self.arms)
         if b.type in ("adc", "drfm"):
             adc_sync(b)
         blk_defaults(b)
@@ -134,21 +147,21 @@ class Design:
 
     def jam_template(self, mode):
         mk = self.mk
-        k = mk("Kuplör çıkışı: bağlı kol (jammer)", name="Kuplör (jammer)")
-        m = mk("Filter bank (ayarlanabilir kol genişliği)", name="Filter bank (jammer)")
-        l = mk("LNA (geniş bant)", name="LNA (jammer)")
-        drv = mk("Sürücü amplifikatör", name="Sürücü")
+        k = mk("Coupler", port=2)
+        m = mk("Filter bank")
+        l = mk("LNA")
+        drv = mk("Driver amplifier", name="Driver")
         mpm = mk("MPM (SSPA + TWT)", name="MPM")
-        tx = mk("MPM çıkışı + kablo + TX anteni", name="TX çıkışı")
+        tx = mk("MPM output + cable + TX antenna", name="TX output")
         if mode == "drfm":
-            return [k, m, l, mk("Mikser (ayarlı LO)", name="Mikser (aşağı)"),
-                    mk("IF filtresi", name="IF filtresi (mikser çıkışı)", f1=1, f2=3, il=1.5, rej=40),
-                    mk("IF amplifikatörü"), mk("IF filtresi", name="Anti-alias filtresi"),
-                    mk("DRFM çekirdeği (ADC→bellek→DAC)"), drv, mpm, tx]
+            return [k, m, l, mk("Mixer (tunable LO)", name="Mixer (down)"),
+                    mk("IF filter", f1=1, f2=3, il=1.5, rej=40),
+                    mk("IF amplifier"), mk("IF filter", name="Anti-alias filter"),
+                    mk("DRFM core (ADC→memory→DAC)"), drv, mpm, tx]
         if mode == "no":
-            return [mk("Noise oscillator (NO)"), mk("Switch", name="Mod anahtarı"), drv, mpm, tx]
-        return [k, m, l, mk("Banda özel attenuator (6 kol)", name="Banda att."),
-                mk("Kanal amplifikatörü (sabit kazanç)", name="Kanal amp."), drv, mpm, tx]
+            return [mk("Noise oscillator (NO)"), mk("Switch", name="Mode switch"), drv, mpm, tx]
+        return [k, m, l, mk("Attenuator", il=0.5, iip3=40, iip2=70),
+                mk("Channel amplifier (fixed gain)", name="Channel amp."), drv, mpm, tx]
 
     # --- bant / kol geometrisi
     def set_arms(self, w):
@@ -176,13 +189,11 @@ class Design:
         for b in self.all_blocks():
             if b.type == "manifold":
                 b["arms"] = [1] * len(self.arms)
-            if b.type == "bandatt":
-                b["att"] = [0] * len(self.arms)
         self.iso["off"] = [0] * len(self.arms)
 
     def set_band(self, i):
         blo0, bhi0 = self.blo, self.bhi
-        self.cpl["exc"] = round(0.7 * BANDADJ[i]["m"], 2)
+        self.cpl["exc"] = round(CPL_EXC * BANDADJ[i]["m"], 2)
         self.band = i
         self.blo, self.bhi = BANDS[i]
         sp = self.bhi - self.blo
@@ -216,7 +227,7 @@ class Design:
         arr = self.jam if self.P["jsrc"] == "rep" else self.jstore.get("rep")
         if not arr:
             return
-        amp = next((b for b in arr if b.type == "amp" and str(b.get("pk", "")).startswith("Kanal amplifikatörü")), None)
+        amp = next((b for b in arr if b.type == "amp" and str(b.get("pk", "")).startswith("Channel amplifier")), None)
         if not amp:
             return
         keep = self.jam
@@ -260,8 +271,31 @@ class Design:
         D.P = d["P"]
         D.set_arms(D.P["armW"])
         D.sigs, D.cpl, D.iso, D.uid = d["sigs"], d["cpl"], d["iso"], d["uid"]
-        conv = lambda arr: None if arr is None else [Block(x) for x in arr]  # noqa: E731
+        if "c" in D.cpl:  # eski kayıt: C / fazla kayıp / swap -> 1. ve 2. çıkış bölme değerleri
+            c, ex = D.cpl["c"], D.cpl.get("exc", 0.7)
+            thru = -10 * math.log10(1 - 10 ** (-c / 10))
+            D.cpl = dict(s1=round(c if D.cpl.get("swap") else thru, 2), s2=round(thru if D.cpl.get("swap") else c, 2), exc=ex)
+
+        def conv(arr):
+            return None if arr is None else [cls._migrate(Block(x)) for x in arr]
         D.common, D.dr, D.jam = conv(d["common"]), conv(d["dr"]), conv(d["jam"])
         D.jstore = {k: conv(v) for k, v in d["jstore"].items()}
         D.sync_b()
         return D
+
+    @staticmethod
+    def _migrate(b):
+        """Eski kayıt biçimlerini genel elemanlara çevir."""
+        if b.type == "bandatt":  # kola özel attenuator kaldırıldı: tek adımlı Attenuator
+            b.type, b["att"], b["on"] = "atten", 2, False
+        if b.type == "atten":
+            b.pop("perarm", None)
+            b.pop("attl", None)
+        if b.type == "cplout":
+            b["port"] = {"thru": 1, "cpl": 2}.get(b.get("port"), b.get("port"))
+        pk = PK_RENAME.get(b.get("pk"), b.get("pk"))
+        b["pk"] = TR_EN.get(pk, pk)
+        # eski varsayılan adlar -> genel / İngilizce adlar (kullanıcının verdiği özel adlara dokunulmaz)
+        nm = NAME_RENAME.get(b.get("name"), b.get("name"))
+        b["name"] = TR_EN.get(nm, nm)
+        return b

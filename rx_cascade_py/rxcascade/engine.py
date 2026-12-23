@@ -23,9 +23,13 @@ def lo_of(b, P):
 
 
 def cpl_loss(D, port):
-    c, ex = D.cpl["c"], D.cpl["exc"]
-    eff = ("cpl" if port == "thru" else "thru") if D.cpl["swap"] else port
-    return c + ex if eff == "cpl" else -10 * math.log10(1 - 10 ** (-c / 10)) + ex
+    """Kuplörün 1. veya 2. çıkışındaki toplam kayıp (dB) = ideal bölme kaybı + ortak kayıp."""
+    return (D.cpl["s1"] if str(port) in ("1", "thru") else D.cpl["s2"]) + D.cpl["exc"]
+
+
+def cpl_other(s):
+    """Bir çıkışın bölme kaybı s (dB) ise diğer çıkışınki (güç korunumu)."""
+    return -10 * math.log10(1 - 10 ** (-s / 10))
 
 
 def adc_nf(b, fin, B):
@@ -124,8 +128,6 @@ def gain_at(D, b, f):
         return -b.il
     if t == "atten":
         return -(b.il + (b.att if b.on else 0))
-    if t == "bandatt":
-        return -(b.il + b.att[D.arm_of(f)])
     if t == "filter":
         return -(b.il + (0 if b.f1 <= f <= b.f2 else b.rej))
     if t == "manifold":
@@ -207,7 +209,9 @@ def cascade(D, chain, P):
                 inv1 += lin(-(ip1(b) - G))  # blok girişi -> zincir girişi: önündeki kazanç çıkarılır
         rows.append(Block(g=g, Gprev=G, Gc=G + g, NFc=dbl(F), f=f, I3c=-dbl(inv3) if inv3 > 0 else INF,
                          P1c=-dbl(inv1) if inv1 > 0 else INF,
-                         # bloğun kendi değerinin zincir girişine (anten portu) indirgenmiş hâli
+                         I2c=-20 * math.log10(inv2) if inv2 > 0 else INF,
+                         iip2r=(b.iip2 - G) if (b.en and b.get("iip2") is not None) else INF,
+                         # RTI (referred to input): bloğun kendi değerinin zincir girişine (anten portu) indirgenmiş hâli
                          ip1r=(ip1(b) - G) if (b.en and b.type in ("amp", "mixer", "adc", "drfm")) else INF,
                          iip3r=(b.iip3 - G) if (b.en and b.get("iip3") is not None) else INF, fold=fold))
         G += g
@@ -217,6 +221,15 @@ def cascade(D, chain, P):
             f = P["f0"]
     return Block(G=G, NF=dbl(F), IIP3=-dbl(inv3), IIP2=-20 * math.log10(inv2) if inv2 > 0 else INF,
                  P1=-dbl(inv1) if inv1 > 0 else INF, rows=rows)
+
+
+def probe_at(D, A, ci):
+    """Ölçücü: zincirin ci. bloğunun ÇIKIŞINDAKİ okuma (hesabı etkilemez).
+    sig: en güçlü sinyalin seviyesi (dBm), noise: P["B"] bandındaki gürültü gücü (dBm) = kTB + ΣNF + ΣG."""
+    r = A.cas.rows[ci]
+    sig = A.t0.pout[ci]
+    noise = -174 + 10 * math.log10(D.P["B"] * 1e6) + r.NFc + r.Gc
+    return Block(sig=sig, noise=noise, snr=sig - noise, B=D.P["B"])
 
 
 def tone(D, cb, P, f, p0):

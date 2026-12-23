@@ -60,4 +60,36 @@ app.update()
 app.D.sigs[0]["mode"] = "level"
 app.refresh_all()
 print("GUI OK:", "; ".join(steps))
+
+# --- tasarım sekmeleri: Save this design -> bağımsız kopya, ad, geçiş, kapatma
+import rxcascade.gui as G  # noqa: E402
+
+G.simpledialog.askstring = lambda *a, **k: "Variant A"
+G.messagebox.askyesno = lambda *a, **k: True
+d0 = app.D
+lna0 = next(b for b in d0.dr if b.name == "LNA").g
+app.save_design()
+assert [d["name"] for d in app.designs] == ["Design 1", "Variant A"] and app.cur == 1
+assert app.D is not d0 and next(b for b in app.D.dr if b.name == "LNA").g == lna0
+next(b for b in app.D.dr if b.name == "LNA").g = lna0 - 5  # kopyada değiştir
+app.refresh_all()
+app.switch_design(0)
+assert app.D is d0 and next(b for b in app.D.dr if b.name == "LNA").g == lna0  # asıl tasarım etkilenmedi
+G.simpledialog.askstring = lambda *a, **k: "Final"
+app.rename_design(1)
+assert app.designs[1]["name"] == "Final"
+app.close_design(1)
+assert len(app.designs) == 1 and app.D is d0
+print("TABS OK")
+
+# --- kutu içi değerler, tablo/şemadaki (LO cezalı) değerlerle aynı olmalı
+mx = next(b for b in app.D.dr if b.type == "mixer")
+mx["lo"]["pw"] = 10  # LO sürücü yetersiz -> ceza 3 dB
+app.refresh_all()
+ln = G.block_lines(app.D, mx)
+assert ln[0].endswith("⚠LO") and "IIP3: 12.0" in ln[-1] and "OP1dB: 7.0" in ln[2], ln
+mx["lo"]["pw"] = 13
+app.refresh_all()
+assert "⚠LO" not in G.block_lines(app.D, mx)[0] and "IIP3: 15.0" in G.block_lines(app.D, mx)[-1]
+print("BOX OK")
 app.destroy()
