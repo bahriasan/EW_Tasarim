@@ -28,3 +28,21 @@ HTML aracının tüm hesapları ve panelleri taşındı: cascade/ürünler/spur/
 DRFM S/J ve ADC doyması, NO güç bütçesi, LO sızıntısı, FFT kanalizör, gain-step testi, izolasyon penceresi
 (matris, bant sapmaları, sıcaklık/dalgalanma, istenen marj, radar gücü, zaman paylaşımı) ve kaydedilen marj karşılaştırması
 (İzolasyon menüsü).
+
+## Öne çıkan özellikler (Python sürümü)
+- **Jenerik elemanlar:** tek tip *Attenuator* (AGC/gain-step ayrı tür değil, bir parametre) ve *Coupler* (ortak kayıp + 1./2. çıkış
+  bölme kaybı; biri yazılınca diğeri güç korunumuyla otomatik hesaplanır). Eleman adları İngilizce; eski JSON'lar açılırken taşınır.
+- **ADC gürültü katlanması:** anti-alias filtre yetersizse görüntü frekanslarındaki gürültü ADC'nin etkin NF'ine eklenir.
+  ΣNF, ADC marjı (zincir gürültüsü − ADC gürültüsü) ve MDS buna göre hesaplanır; ayrıntı ADC sekmesinde.
+- **Sink (ölçücü):** bloğun çıkışına paralel bağlanır, zinciri etkilemez; Signal / Noise / SNR okur, kutudan açılıp kapanır ve silinir.
+- **Tasarım sekmeleri:** *Save this design* mevcut tasarımı isimli bir sekmeye kopyalar; her sekme bağımsız düzenlenir (çift tıkla yeniden adlandır).
+- **Blok kutuları ve şema:** kutuda bloğun kendi IIP3'ü; LO sürücüsü yetersizse cezalı etkin değerler ve ⚠LO işareti. Kutu altında
+  ΣG, ΣNF, ΣIIP3, ΣIIP2 ile bloğun antenden önceye indirgenmiş (in) IIP3 / IP1dB değeri.
+- **Key values tablosu (sağ alt):** ilk P1dB ve IIP3 limitleyen blok (in değerleriyle), MDS, toplam IIP3 / IIP2 / gain / NF.
+  Başlığa tıklayınca kapanır.
+
+## Okuma notu: IIP3 / P1dB
+- *(in)* değer = bloğun kendi değeri − o bloğa kadarki kazanç (− anten kazancı): hangi blok darboğaz, onu gösterir.
+  En küçük IP1dB (in) tek tonda ilk sıkışan, en küçük IIP3 (in) baskın IM3 kaynağı bloktur.
+- ΣIIP3 / ΣIIP2 zincirin toplamıdır: IM3 = 3·P_in − 2·ΣIIP3, IM2 = 2·P_in − ΣIIP2 (2. harmonik IM2'nin 6 dB altında).
+  Bu ürünler hiçbir blok sıkışmasa da oluşur.
