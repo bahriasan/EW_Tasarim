@@ -88,6 +88,14 @@ def op1(b):
     return b.p1
 
 
+PASS_P1 = ("atten", "limiter", "loss")  # yarı iletkenli pasifler: P1dB opsiyonel (datasheet'te varsa girilir, girişe göre)
+
+
+def has_p1(b):
+    """P1dB'si olan (sıkışabilen) blok mu? Aktifler hep; pasiflerde yalnızca p1 girilmişse."""
+    return b.type in ("amp", "mixer", "adc", "drfm") or (b.type in PASS_P1 and b.get("p1") is not None)
+
+
 def ip1(b):
     """Giriş P1dB (dBm)."""
     if b.type in ("amp", "mixer") and b.get("p1ref", "out") == "out":
@@ -106,7 +114,9 @@ def mix_eff(b):
     if pen <= 0:
         return b
     c = Block(b)
-    c.update(g=b.g - 0.5 * pen, nf=b.nf + 0.5 * pen, p1=b.p1 - pen, iip3=b.iip3 - pen, iip2=b.iip2 - pen,
+    c.update(g=b.g - 0.5 * pen, nf=b.nf + 0.5 * pen,
+             p1=b.p1 - (0.5 * pen if b.get("p1ref", "out") == "in" else pen),  # giriş referansında OP1dB −pen ile eşdeğer
+             iip3=b.iip3 - pen, iip2=b.iip2 - pen,
              spur=[[v if (mi == 0 and n == 1) else v - pen for n, v in enumerate(row)]
                    for mi, row in enumerate(b["spur"])])
     return c
@@ -132,23 +142,45 @@ def gain_at(D, b, f):
         return -(b.il + (0 if b.f1 <= f <= b.f2 else b.rej))
     if t == "manifold":
         ft = D.tune_f if D.tune_f is not None else D.P["f0"]
-        lo, hi = ft - D.P["bwi"] / 2, ft + D.P["bwi"] / 2
-        n = len(D.arms)
-        inb = any((((a[0] < hi and a[1] > lo) if b.auto else b.arms[i]))
-                  and f >= a[0] and (f < a[1] or (i == n - 1 and f <= a[1])) for i, a in enumerate(D.arms))
+        arms = D.arms_of(b)
+        n = len(arms)
+        inb = any(f >= arms[i][0] and (f < arms[i][1] or (i == n - 1 and f <= arms[i][1]))
+                  for i in open_idx(D, b, ft))
         return -(b.il + (0 if inb else b.rej))
     return 0.0
 
 
+def open_idx(D, b, ft):
+    """Açık kolların indeksleri. Manuelde seçili kollar. Otomatikte anlık bandı örtmeye yetecek en az kol:
+    bandı tamamen içeren kol varsa o (örtüşme bunun için var; birden fazlaysa merkezi ft'ye en yakın),
+    yoksa bandı en çok örten kol ve kalan kısmı örtecek komşular."""
+    arms = D.arms_of(b)
+    if not b.auto:
+        return [i for i in range(len(arms)) if i < len(b.arms) and b.arms[i]]
+    bw = D.ibw()
+    lo, hi = max(ft - bw / 2, arms[0][0]), min(ft + bw / 2, arms[-1][1])  # bant sınırına kırp
+    cen = lambda i: abs((arms[i][0] + arms[i][1]) / 2 - ft)  # noqa: E731
+    full = [i for i, a in enumerate(arms) if a[0] <= lo + 1e-9 and a[1] >= hi - 1e-9]
+    if full:
+        return [min(full, key=cen)]
+    chosen, a0 = [], lo
+    while a0 < hi - 1e-9:
+        cand = [i for i, a in enumerate(arms) if a[0] <= a0 + 1e-9 and a[1] > a0 + 1e-9 and i not in chosen]
+        if not cand:
+            break
+        i = max(cand, key=lambda k: (arms[k][1], -cen(k)))  # a0'dan en ileriye uzanan kol
+        chosen.append(i)
+        a0 = arms[i][1]
+    return sorted(chosen)
+
+
 def open_ranges(D, b):
-    lo, hi = D.P["f0"] - D.P["bwi"] / 2, D.P["f0"] + D.P["bwi"] / 2
+    arms = D.arms_of(b)
     out = []
-    for i, a in enumerate(D.arms):
-        op = (a[0] < hi and a[1] > lo) if b.auto else b.arms[i]
-        if not op:
-            continue
-        if out and abs(out[-1][1] - a[0]) < 1e-9:
-            out[-1][1] = a[1]
+    for i in open_idx(D, b, D.P["f0"]):
+        a = arms[i]
+        if out and a[0] <= out[-1][1] + 1e-9:
+            out[-1][1] = max(out[-1][1], a[1])
         else:
             out.append([a[0], a[1]])
     return out
@@ -159,7 +191,7 @@ def fft_info(D, b):
     fs = adc.fs if adc else 3
     enbw = WINS[b.win][1]
     binw = fs * 1e3 / b.N
-    return dict(fs=fs, enbw=enbw, bin=binw, bw=binw * enbw, bins=D.P["bwi"] * 1e3 / binw)
+    return dict(fs=fs, enbw=enbw, bin=binw, bw=binw * enbw, bins=D.ibw() * 1e3 / binw)
 
 
 def chain_of(D, view):
@@ -205,14 +237,14 @@ def cascade(D, chain, P):
         if b.en:
             inv3 += lin(-(b.iip3 - G))
             inv2 += 10 ** (-(b.iip2 - G) / 20)
-            if b.type in ("amp", "mixer", "adc", "drfm"):
+            if has_p1(b):
                 inv1 += lin(-(ip1(b) - G))  # blok girişi -> zincir girişi: önündeki kazanç çıkarılır
         rows.append(Block(g=g, Gprev=G, Gc=G + g, NFc=dbl(F), f=f, I3c=-dbl(inv3) if inv3 > 0 else INF,
                          P1c=-dbl(inv1) if inv1 > 0 else INF,
                          I2c=-20 * math.log10(inv2) if inv2 > 0 else INF,
                          iip2r=(b.iip2 - G) if (b.en and b.get("iip2") is not None) else INF,
                          # RTI (referred to input): bloğun kendi değerinin zincir girişine (anten portu) indirgenmiş hâli
-                         ip1r=(ip1(b) - G) if (b.en and b.type in ("amp", "mixer", "adc", "drfm")) else INF,
+                         ip1r=(ip1(b) - G) if (b.en and has_p1(b)) else INF,
                          iip3r=(b.iip3 - G) if (b.en and b.get("iip3") is not None) else INF, fold=fold))
         G += g
         if b.en and b.type == "mixer":
@@ -372,12 +404,12 @@ def prods(D, chain, P, Pi, att=None):
     tot_pin = [dbl(sum(lin(t.pin[k]) for t in T)) for k in range(n)]
     heads = []
     for k, b in enumerate(cb):
-        if not b.en or b.type not in ("amp", "mixer", "adc", "drfm"):
+        if not b.en or not has_p1(b):
             heads.append(None)
             continue
-        ref = "pin" if b.type == "drfm" else "pout"
+        ref = "pin" if b.type in ("drfm",) + PASS_P1 else "pout"
         pt = dbl(sum(lin(t[ref][k]) for t in T))
-        heads.append(op1(b) - pt)
+        heads.append((ip1(b) if b.type in PASS_P1 else op1(b)) - pt)
     return Block(t1=t1, T=T, L=L, totPin=tot_pin, list=lst, heads=heads, extra=max(t.extra for t in T), mix=mix)
 
 
@@ -420,6 +452,8 @@ def spur_info(D, chain, P, run, cas):
 
 
 def analyse(D, view):
+    D.sync_if()
+    D.P["bwi"] = D.ibw()
     P = D.P
     chain = chain_of(D, view)
     cas = cascade(D, chain, P)

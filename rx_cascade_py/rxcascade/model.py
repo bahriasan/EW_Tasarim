@@ -22,27 +22,44 @@ SPUR0 = [[35, 0, 60, 45, 65, 55], [70, 58, 70, 62, 78, 72], [85, 72, 85, 68, 88,
          [90, 88, 92, 85, 92, 88], [95, 92, 95, 90, 95, 92]]
 
 P = lambda **k: k  # noqa: E731
+# Filter bank kol düzeni: (kol genişliği GHz, komşu kollar arası örtüşme GHz)
+ARM_OPTS = {"1 GHz / 0.5 GHz overlap": (1.0, 0.5), "2 GHz / 1 GHz overlap": (2.0, 1.0),
+            "3 GHz / 1 GHz overlap": (3.0, 1.0)}
+DEFAULT_ARM = "2 GHz / 1 GHz overlap"
+
+
+def make_arms(lo, hi, w, ov):
+    """[lo, hi] bandını w genişliğinde, komşusuyla ov kadar örtüşen kollara böler."""
+    arms, a, step = [], lo, w - ov
+    while True:
+        b = min(a + w, hi)
+        arms.append((round(a, 3), round(b, 3)))
+        if b >= hi - 1e-9:
+            return arms
+        a += step
+
+
 PRESETS = {
     "Antenna cable / passive loss": P(type="loss", il=1.0, iip3=50, iip2=80),
-    "Switch": P(type="loss", il=1.5, iip3=40, iip2=70),
+    "Switch": P(type="loss", il=1.5, p1=30, iip3=40, iip2=70),
     "Splitter": P(type="loss", il=3.5, iip3=50, iip2=80),
     "Coupler": P(type="cplout", port=1, iip3=50, iip2=80),
     "Bandpass filter": P(type="filter", il=1.0, f1=14, f2=16, rej=50, iip3=50, iip2=80),
     "YIG bandpass": P(type="filter", il=3.0, f1=14.5, f2=15.5, rej=60, iip3=20, iip2=50),
-    "IF filter": P(type="filter", il=2.0, f1=1.5, f2=2.5, rej=50, iip3=50, iip2=80),
-    "Filter bank": P(type="manifold", il=2.0, rej=40, auto=True, iip3=35, iip2=65),
+    "IF filter": P(type="filter", il=2.0, f1=1.75, f2=2.75, rej=50, iip3=50, iip2=80),
+    "Filter bank": P(type="manifold", il=2.0, rej=40, auto=True, armsel=DEFAULT_ARM, iip3=35, iip2=65),
     "Digital channelizer (FFT)": P(type="fft", N=512, win="hann", iip3=99, iip2=99),
     "ADC": P(type="adc", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True),
     "DRFM core (ADC→memory→DAC)": P(type="drfm", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True,
                                          mode="max", gain=30, dac=8, lat=50),
     "Noise oscillator (NO)": P(type="src", pout=0, bn=2000, iip3=60, iip2=90),
-    "Attenuator": P(type="atten", il=1.0, att=2, on=False, iip3=35, iip2=65),
-    "Limiter": P(type="limiter", il=0.8, leak=12, iip3=30, iip2=50),
+    "Attenuator": P(type="atten", il=1.0, att=2, on=False, p1=25, iip3=35, iip2=65),
+    "Limiter": P(type="limiter", il=0.8, leak=12, p1=20, iip3=30, iip2=50),
     "LNA": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15),
     "Amplifier": P(type="amp", g=25, nf=6, p1=15, iip3=0, iip2=20),
     "IF amplifier": P(type="amp", g=25, nf=4, p1=27, iip3=27, iip2=45),
-    "Mixer (tunable LO)": P(type="mixer", g=-7, nf=7.5, p1=10, iip3=15, iip2=35, lop=13,
-                            lo=dict(follow=True, side="low", ifc=2, val=13, rangeAuto=True, min=4, max=16, pw=13),
+    "Mixer (tunable LO)": P(type="mixer", g=-7, nf=7.5, p1=18, p1ref="in", iip3=15, iip2=35, lop=13,
+                            lo=dict(follow=True, side="low", ifc=2.25, val=13, rangeAuto=True, min=4, max=16, pw=13),
                             spur=SPUR0),
     "Channel amplifier (fixed gain)": P(type="amp", g=14, nf=6, p1=20, iip3=15, iip2=35),
     "Driver amplifier": P(type="amp", g=15, nf=6, p1=30, iip3=25, iip2=45),
@@ -105,12 +122,10 @@ class Design:
         self.uid = 1
         self.band = 0
         self.blo, self.bhi = BANDS[0]
-        self.arms = []
         self.tune_f = None
-        self.P = dict(f0=15.0, gtx=6.0, grx=6.0, B=10.0, snr=10.0, bwi=1.0, armW=1.0, jsrc="rep")
+        self.P = dict(f0=15.0, gtx=6.0, grx=6.0, B=10.0, snr=10.0, bwi=1.0, jsrc="rep")
         self.sigs = [dict(id=1, f=15.0, p=-70.0, en=True, mode="level", erp=60.0, dist=10.0, loss=0.0)]
         self.cpl = dict(s1=round(CPL_BASE[0], 2), s2=CPL_BASE[1], exc=CPL_EXC)
-        self.set_arms(1.0)
         self.jstore = dict(rep=None, drfm=None, no=None)
         self.common = [self.mk("Antenna cable / passive loss", name="Antenna cable"), self.mk("Limiter")]
         self.dr = [
@@ -120,9 +135,9 @@ class Design:
             self.mk("LNA"),
             self.mk("Attenuator", att=24),  # ADC koruması (AGC)
             self.mk("Mixer (tunable LO)"),
-            self.mk("IF filter", f1=1, f2=3, il=1.5, rej=40),
+            self.mk("IF filter", il=1.5, rej=40),
             self.mk("IF amplifier"),
-            self.mk("IF filter", name="Anti-alias filter"),
+            self.mk("IF filter", name="Anti-alias filter", f1=1.5, f2=3.0),  # ADC 2. Nyquist bölgesi (fs=3)
             self.mk("ADC", probe=dict(sig=True, noise=True, snr=False)),  # ölçücü (sink): ADC çıkışı
             self.mk("Digital channelizer (FFT)", name="FFT channelizer (FPGA)"),
         ]
@@ -139,7 +154,7 @@ class Design:
         b.update(copy.deepcopy(PRESETS[preset]))
         b.update(extra)
         if b.type == "manifold":
-            b["arms"] = [1] * len(self.arms)
+            b["arms"] = [1] * len(self.arms_of(b))
         if b.type in ("adc", "drfm"):
             adc_sync(b)
         blk_defaults(b)
@@ -155,8 +170,8 @@ class Design:
         tx = mk("MPM output + cable + TX antenna", name="TX output")
         if mode == "drfm":
             return [k, m, l, mk("Mixer (tunable LO)", name="Mixer (down)"),
-                    mk("IF filter", f1=1, f2=3, il=1.5, rej=40),
-                    mk("IF amplifier"), mk("IF filter", name="Anti-alias filter"),
+                    mk("IF filter", il=1.5, rej=40),
+                    mk("IF amplifier"), mk("IF filter", name="Anti-alias filter", f1=1.5, f2=3.0),
                     mk("DRFM core (ADC→memory→DAC)"), drv, mpm, tx]
         if mode == "no":
             return [mk("Noise oscillator (NO)"), mk("Switch", name="Mode switch"), drv, mpm, tx]
@@ -164,19 +179,23 @@ class Design:
                 mk("Channel amplifier (fixed gain)", name="Channel amp."), drv, mpm, tx]
 
     # --- bant / kol geometrisi
-    def set_arms(self, w):
-        self.P["armW"] = w
-        self.arms = []
-        a = self.blo
-        while a < self.bhi - 1e-9:
-            self.arms.append((round(a, 3), round(min(a + w, self.bhi), 3)))
-            a += w
+    def arms_of(self, b):
+        """Bu Filter bank bloğunun kol listesi (kol genişliği/örtüşme bloğun kendi ayarıdır)."""
+        w, ov = ARM_OPTS.get(b.get("armsel"), ARM_OPTS[DEFAULT_ARM])
+        return make_arms(self.blo, self.bhi, w, ov)
+
+    @property
+    def arms(self):
+        """İzolasyon sapma tablosu için referans kol listesi: DR zincirindeki ilk Filter bank."""
+        bank = next((x for x in getattr(self, "dr", []) if x.type == "manifold"), None)
+        return self.arms_of(bank if bank is not None else {})
 
     def arm_of(self, f):
-        for i, a in enumerate(self.arms):
+        arms = self.arms
+        for i, a in enumerate(arms):
             if a[0] <= f < a[1]:
                 return i
-        return len(self.arms) - 1
+        return len(arms) - 1
 
     def all_blocks(self):
         out = list(self.common) + list(self.dr) + list(self.jam)
@@ -184,11 +203,11 @@ class Design:
             out += self.jstore.get(k) or []
         return out
 
-    def apply_arm_width(self, w):
-        self.set_arms(w)
+    def reset_arms(self):
+        """Band veya kol düzeni değişince: tüm bankların kol seçimini ve izolasyon sapmalarını sıfırla."""
         for b in self.all_blocks():
             if b.type == "manifold":
-                b["arms"] = [1] * len(self.arms)
+                b["arms"] = [1] * len(self.arms_of(b))
         self.iso["off"] = [0] * len(self.arms)
 
     def set_band(self, i):
@@ -201,7 +220,7 @@ class Design:
         self.P["f0"] = rd(self.blo + 0.75 * sp)
         for x in self.sigs:
             x["f"] = rd(self.blo + (x["f"] - blo0) / (bhi0 - blo0) * sp)
-        self.apply_arm_width(self.P["armW"])
+        self.reset_arms()
         self.band_values(i)
         self.calib_rep()
 
@@ -217,7 +236,9 @@ class Design:
                 x = A["a"].get(b["pk"], (0, 0, 0))
                 b["g"] = base["g"] + x[0]
                 b["nf"] = base["nf"] + x[1]
-                b["p1"] = base["p1"] + x[2]
+                # P1dB'yi çıkış referansına çevirip bant kaymasını uygula, sonra bloğun kendi referansına dön
+                op = (base["p1"] if base.get("p1ref", "out") == "out" else base["p1"] + base["g"] - 1) + x[2]
+                b["p1"] = op if b.get("p1ref", "out") == "out" else op - b["g"] + 1
                 b["iip3"] = base["iip3"] + x[2]
                 b["iip2"] = base["iip2"] + x[2]
 
@@ -251,8 +272,37 @@ class Design:
     def fft_block(self):
         return next((b for b in self.dr if b.type == "fft" and b.en), None)
 
+    def _chains(self):
+        out = [self.common + self.dr, self.jam] + [v for v in self.jstore.values() if v]
+        return out
+
+    def sync_if(self):
+        """Mikserin IF merkezi = mikserden sonraki ilk filtrenin merkezi (tek kaynak: IF filtresi)."""
+        for ch in self._chains():
+            for i, b in enumerate(ch):
+                if b.type == "mixer":
+                    f = next((x for x in ch[i + 1:] if x.type == "filter"), None)
+                    if f is not None:
+                        b["lo"]["ifc"] = round((f.f1 + f.f2) / 2, 4)
+                    # otomatik/izleyen modlarda panelde de güncel değerler görünsün (eski sabit sayılar kalmasın)
+                    from . import engine
+                    R, L = engine.lo_range(self, b), b["lo"]
+                    if L["follow"]:
+                        L["val"] = round(R.cur, 4)
+                    if L["rangeAuto"]:
+                        L["min"], L["max"] = round(R.lo, 4), round(R.hi, 4)
+
+    def ibw(self):
+        """DR anlık bant genişliği (GHz) = DR zincirindeki IF filtresinin genişliği."""
+        ch = self.common + self.dr
+        m = next((i for i, b in enumerate(ch) if b.type == "mixer" and b.en), None)
+        f = next((x for x in ch[m + 1:] if x.type == "filter" and x.en), None) if m is not None else None
+        return round(f.f2 - f.f1, 4) if f is not None else 1.0
+
     def sync_b(self):
         from . import engine
+        self.sync_if()
+        self.P["bwi"] = self.ibw()
         f = self.fft_block()
         if f:
             self.P["B"] = round(engine.fft_info(self, f)["bw"], 3)
@@ -269,7 +319,6 @@ class Design:
         D.band = d["band"]
         D.blo, D.bhi = BANDS[D.band]
         D.P = d["P"]
-        D.set_arms(D.P["armW"])
         D.sigs, D.cpl, D.iso, D.uid = d["sigs"], d["cpl"], d["iso"], d["uid"]
         if "c" in D.cpl:  # eski kayıt: C / fazla kayıp / swap -> 1. ve 2. çıkış bölme değerleri
             c, ex = D.cpl["c"], D.cpl.get("exc", 0.7)
@@ -280,6 +329,15 @@ class Design:
             return None if arr is None else [cls._migrate(Block(x)) for x in arr]
         D.common, D.dr, D.jam = conv(d["common"]), conv(d["dr"]), conv(d["jam"])
         D.jstore = {k: conv(v) for k, v in d["jstore"].items()}
+        aw = D.P.pop("armW", None)  # eski kayıt: tasarım düzeyi kol genişliği -> bloğun kendi ayarı
+        for b in D.all_blocks():
+            if b.type == "manifold":
+                if "armsel" not in b:
+                    b["armsel"] = next((k for k, v in ARM_OPTS.items() if v[0] == aw), DEFAULT_ARM)
+                if len(b.get("arms", [])) != len(D.arms_of(b)):
+                    b["arms"] = [1] * len(D.arms_of(b))
+        if len(D.iso["off"]) != len(D.arms):
+            D.iso["off"] = [0] * len(D.arms)
         D.sync_b()
         return D
 

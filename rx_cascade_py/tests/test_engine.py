@@ -15,13 +15,13 @@ def approx(a, b, tol=0.06):
 def test_dr_defaults():
     D = Design()
     A = E.analyse(D, "dr")
-    approx(A.cas.NF, 11.18)  # AGC attenuator (kapalı, 1 dB ekleme kaybı) dahil
+    approx(A.cas.NF, 11.23)  # AGC attenuator (kapalı, 1 dB ekleme kaybı) dahil; IF merkezi 2,25 GHz (jitter 2 GHz'e göre biraz yüksek)
     approx(A.cas.G, 26.7)
     approx(D.P["B"], 8.789, 0.001)
-    approx(A.MDS, -83.4)
+    approx(A.MDS, -83.33)
     approx(A.cas.IIP3, 1.33, 0.1)
     approx(A.t0.end, -37.3)  # -70 dBm antenden önce + 6 dBi RX anten
-    approx(A.MDS + A.cas.G, -56.64)
+    approx(A.MDS + A.cas.G, -56.59)
 
 
 def test_repeater_loop_every_band():
@@ -98,17 +98,32 @@ def _fold(aaf=True, bw=6.0, fold=True, rej=None):
 def test_noise_folding():
     # alias görüntüleri: fs=3, IF 2 GHz -> 1 GHz; BW 6 GHz içinde 1, 4, 5 GHz
     assert E.alias_images(3, 1, 6, 2) == [1.0, 4.0, 5.0]
+    assert E.alias_images(3, 0.75, 6, 2.25) == [0.75, 3.75, 5.25]  # varsayılan IF merkezi 2,25 GHz
     # anti-alias filtre varken (50 dB) katlanma ihmal edilebilir; kapalıyken ve katlanma kapalıyken kıyas
     nf_aaf, fo = _fold()
     approx(fo.pen, 0.0, 0.01)
     nf_off, fo_off = _fold(aaf=False)
-    assert fo_off.pen > 5 and nf_off > nf_aaf + 2
+    assert fo_off.pen > 3 and nf_off > nf_aaf + 0.3  # IF filtresi (40 dB) tek başına büyük kısmını tutar
     nf_nofold, _ = _fold(aaf=False, fold=False)
-    approx(nf_nofold, 11.0)
+    approx(nf_nofold, 11.03)
     # analog BW <= fs/2 ise katlanma yok
     assert _fold(aaf=False, bw=1.5)[1].pen == 0
     # daha zayıf anti-alias filtre daha fazla katlanma verir
     assert _fold(rej=20, bw=20)[1].pen > _fold(rej=50, bw=20)[1].pen
+
+
+def test_ibw_from_if_filter():
+    D = Design()
+    approx(D.ibw(), 1.0)
+    iff = next(b for b in D.dr if b.name == "IF filter")
+    approx(iff.f1, 1.75)
+    approx(iff.f2, 2.75)
+    iff.f1, iff.f2 = 1.0, 3.0  # IF filtresi genişleyince anlık bant ve mikser IF merkezi birlikte değişir
+    A = E.analyse(D, "dr")
+    approx(D.ibw(), 2.0)
+    approx(D.P["bwi"], 2.0)
+    approx(next(b for b in D.dr if b.type == "mixer").lo["ifc"], 2.0)
+    assert A.cas.NF > 0
 
 
 def test_probe():

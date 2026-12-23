@@ -11,7 +11,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
 from . import engine as E  # noqa: E402
-from .model import ANT, BAND_NAMES, NFFT, PRESETS, TYPELABEL, WINS, Design, adc_sync  # noqa: E402
+from .model import ANT, ARM_OPTS, BAND_NAMES, NFFT, PRESETS, TYPELABEL, WINS, Design, adc_sync  # noqa: E402
 
 BW, BH, GAP, X0 = 156, 110, 50, 70
 ROW_DR, ROW_JAM = 34, 370
@@ -20,10 +20,12 @@ FILL = dict(amp="#e3efe6", mixer="#fbe9cf", loss="#eceff4", filter="#e3ecf8", ma
 
 FIELDS = {
     "loss": [("il", "Kayıp (dB)"), ("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
-    "cplout": [("port", "Bu blok hangi çıkış", "choice", [1, 2]), ("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
-    "filter": [("il", "Kayıp (dB)"), ("f1", "f1 (GHz)"), ("f2", "f2 (GHz)"), ("rej", "Reddetme (dB)"),
+    "cplout": [("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
+    "filter": [("il", "Kayıp (dB)"), ("fc", "Merkez (GHz)"), ("fbw", "BW (GHz)"), ("rej", "Reddetme (dB)"),
                ("iip3", "IIP3"), ("iip2", "IIP2")],
-    "manifold": [("il", "Kayıp (dB)"), ("rej", "Reddetme (dB)"), ("auto", "Otomatik (f_DR'a göre)", "bool"),
+    "manifold": [("il", "Kayıp (dB)"), ("rej", "Reddetme (dB)"),
+                 ("armsel", "Kol genişliği / örtüşme", "choice", list(ARM_OPTS)),
+                 ("auto", "Otomatik (f_DR'a göre)", "bool"),
                  ("iip3", "IIP3"), ("iip2", "IIP2")],
     "fft": [("N", "FFT noktası", "choice", NFFT), ("win", "Pencere", "choice", list(WINS))],
     "adc": [("fs", "fs (GSPS)"), ("n", "Bit"), ("snr", "SNR (dB)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
@@ -42,9 +44,17 @@ FIELDS = {
     "mixer": [("g", "Dönüşüm kazancı (dB)"), ("nf", "NF (dB)"), ("p1", "P1dB"), ("p1ref", "P1dB referansı (out=çıkış, in=giriş)", "choice", ["out", "in"]),
               ("iip3", "IIP3"), ("iip2", "IIP2"), ("lop", "İstenen LO sürücü (dBm)"), ("lkRF", "LO→RF izolasyon (dB)"), ("lkIF", "LO→IF izolasyon (dB)")],
 }
+PASSIVE_NOTE = {
+    "semi": "⚠ Yarı iletkenli pasif (attenuator, switch, limiter): IIP3, IP1dB ve (varsa) IIP2 datasheet'ten girilmeli; bunlar toplamı ve ilk sıkışmayı belirleyebilir. IIP2 yazmıyorsa yüksek değer (70–80 dBm) bırakılır.",
+    "loss": "ℹ Yarı iletkensiz pasif: datasheet'te IIP3 / IIP2 yoksa yüksek varsayılan değerler (IIP3 50–60, IIP2 70–80 dBm) kullanılır; toplam IIP3 ve IIP2'yi etkilemez.",
+    "filter": "ℹ Yarı iletkensiz pasif: datasheet'te IIP3 / IIP2 yoksa yüksek varsayılan değerler (IIP3 50–60, IIP2 70–80 dBm) kullanılır; toplam IIP3 ve IIP2'yi etkilemez.",
+    "manifold": "ℹ Yarı iletkensiz pasif: datasheet'te IIP3 / IIP2 yoksa yüksek varsayılan değerler (IIP3 50–60, IIP2 70–80 dBm) kullanılır; toplam IIP3 ve IIP2'yi etkilemez.",
+    "cplout": "ℹ Yarı iletkensiz pasif: datasheet'te IIP3 / IIP2 yoksa yüksek varsayılan değerler (IIP3 50–60, IIP2 70–80 dBm) kullanılır; toplam IIP3 ve IIP2'yi etkilemez.",
+}
+
 # LO ayrı bir eleman: kendi ayarları (mikserin altındaki LO kutusuna tıklayınca açılır)
 LOFIELDS = [("lo.pw", "LO gücü (dBm)"), ("lo.follow", "f_DR'ı izle (LO = f_DR ∓ IF)", "bool"),
-            ("lo.side", "LO tarafı", "choice", ["low", "high"]), ("lo.ifc", "IF merkezi (GHz)"),
+            ("lo.side", "LO tarafı", "choice", ["low", "high"]),
             ("lo.val", "LO sabit frekans (GHz)"), ("lo.rangeAuto", "Aralık otomatik (bant ± IF)", "bool"),
             ("lo.min", "LO aralığı min (GHz)"), ("lo.max", "LO aralığı max (GHz)")]
 
@@ -62,6 +72,8 @@ def block_lines(D, b):
         out[0] += " ⚠LO"
     if b.type not in ("fft", "src") and b.get("iip3") is not None and len(out) < 4:
         out = out + [f"IIP3: {fmt(b.iip3)} dBm"]
+    if b.type in E.PASS_P1 and b.get("p1") is not None and len(out) < 4:
+        out = out + [f"IP1dB: {fmt(b.p1)} dBm"]
     return out
 
 
@@ -77,17 +89,18 @@ def _block_lines(D, b):
         txt = ", ".join(f"{fmt(a)}–{fmt(c)}" for a, c in rg) + " GHz" if rg else "—"
         return [f"IL: {fmt(b.il)} dB", "Pass: " + txt, f"Reject: {fmt(b.rej, 0)} dB"]
     if t == "filter":
-        return [f"IL: {fmt(b.il)} dB", f"{fmt(b.f1)}–{fmt(b.f2)} GHz", f"Reject: {fmt(b.rej, 0)} dB"]
+        return [f"IL: {fmt(b.il)} dB", f"Center {fmt((b.f1 + b.f2) / 2, 2)} · BW {fmt(b.f2 - b.f1, 2)} GHz",
+                f"Reject: {fmt(b.rej, 0)} dB"]
     if t == "loss":
         return [f"IL: {fmt(b.il)} dB"]
     if t == "cplout":
-        return [f"Output {b.port}", f"Loss: {fmt(E.cpl_loss(D, b.port), 2)} dB"]
+        return [f"Out 1 loss: {fmt(E.cpl_loss(D, 1), 2)} dB", f"Out 2 loss: {fmt(E.cpl_loss(D, 2), 2)} dB"]
     if t == "limiter":
         return [f"IL: {fmt(b.il)} dB", f"Leakage: {fmt(b.leak, 0)} dBm"]
     if t == "atten":
         return [f"IL: {fmt(b.il)} dB", f"Step: {fmt(b.att, 0)} dB ({'on' if b.on else 'off'})"]
     if t in ("adc", "drfm"):
-        l = [f"{b.n} bit · {b.fs:g} GSPS", f"Full scale: {b.pfs:g} dBm", f"Analog BW: {b.get('bw') or 0:g} GHz"]
+        l = [f"{b.n} bit · {b.fs:g} GSPS", f"IP1dB (full scale): {b.pfs:g} dBm", f"Analog BW: {b.get('bw') or 0:g} GHz"]
         if t == "drfm":
             l.append(f"G: {b.gain:g} dB · DAC {b.dac:g}")
         return l
@@ -145,8 +158,8 @@ class App(tk.Tk):
         top = ttk.Frame(self, padding=4)
         top.pack(fill="x")
         self.pvars = {}
-        for k, lbl in [("f0", "DR ayar frekansı (GHz)"), ("grx", "RX anten (dBi)"), ("gtx", "TX anten (dBi)"),
-                       ("bwi", "DR anlık bant (GHz)"), ("B", "Tespit BW (MHz)"), ("snr", "Gerekli SNR (dB)")]:
+        for k, lbl in [("f0", "DR ayar frekansı (GHz)"),
+                       ("B", "Tespit BW (MHz)"), ("snr", "Gerekli SNR (dB)")]:
             f = ttk.Frame(top)
             f.pack(side="left", padx=4)
             ttk.Label(f, text=lbl).pack(anchor="w")
@@ -162,12 +175,6 @@ class App(tk.Tk):
         self.band_cb = ttk.Combobox(f, values=BAND_NAMES, state="readonly", width=12)
         self.band_cb.pack()
         self.band_cb.bind("<<ComboboxSelected>>", lambda e: self.on_band())
-        f = ttk.Frame(top)
-        f.pack(side="left", padx=6)
-        ttk.Label(f, text="Filter bank kol genişliği").pack(anchor="w")
-        self.arm_cb = ttk.Combobox(f, values=["0.5 GHz", "1 GHz", "2 GHz"], state="readonly", width=10)
-        self.arm_cb.pack()
-        self.arm_cb.bind("<<ComboboxSelected>>", lambda e: self.on_arm())
         f = ttk.LabelFrame(top, text="Jammer kaynağı")
         f.pack(side="left", padx=8)
         self.jv = tk.StringVar(value="rep")
@@ -204,9 +211,21 @@ class App(tk.Tk):
         mid.add(cf, weight=1)
         self._build_kv(cf)
 
-        self.edit = ttk.LabelFrame(mid, text="Blok ayarları", padding=6, width=420)
-        self.edit.pack_propagate(False)
-        mid.add(self.edit, weight=0)
+        # Yan panel: içerik yüksekliği pencereyi aşarsa kaydırılabilir
+        self.edit_lf = ttk.LabelFrame(mid, text="Blok ayarları", padding=6, width=420)
+        self.edit_lf.pack_propagate(False)
+        self._ecv = tk.Canvas(self.edit_lf, highlightthickness=0)
+        esb = ttk.Scrollbar(self.edit_lf, orient="vertical", command=self._ecv.yview)
+        self._ecv.configure(yscrollcommand=esb.set)
+        esb.pack(side="right", fill="y")
+        self._ecv.pack(side="left", fill="both", expand=True)
+        self.edit = ttk.Frame(self._ecv)
+        self._ecv_win = self._ecv.create_window((0, 0), window=self.edit, anchor="nw")
+        self.edit.bind("<Configure>", lambda e: self._ecv.configure(scrollregion=self._ecv.bbox("all")))
+        self._ecv.bind("<Configure>", lambda e: self._ecv.itemconfigure(self._ecv_win, width=e.width))
+        self._ecv.bind("<Enter>", lambda e: self._ecv.bind_all("<MouseWheel>", lambda ev: self._ecv.yview_scroll(-1 * (ev.delta // 120), "units")))
+        self._ecv.bind("<Leave>", lambda e: self._ecv.unbind_all("<MouseWheel>"))
+        mid.add(self.edit_lf, weight=0)
 
         self.nb = ttk.Notebook(paned, height=230)
         paned.add(self.nb, weight=1)
@@ -230,7 +249,7 @@ class App(tk.Tk):
         self.nb.add(self.t_gs, text="Gain-step testi")
 
         # Varsayılan: yan panel kapalı (bloğa tıklayınca açılır), alt panel gizli
-        self.mid.forget(self.edit)
+        self.mid.forget(self.edit_lf)
         self.toggle_bottom()
 
     def _build_kv(self, parent):
@@ -358,7 +377,6 @@ class App(tk.Tk):
             v.set(f"{P[k]:g}")
         self.pvars["B"][1].configure(state="disabled" if self.D.fft_block() else "normal")
         self.band_cb.current(self.D.band)
-        self.arm_cb.set(f"{self.D.P['armW']:g} GHz")
         self.jv.set(P["jsrc"])
 
     def apply_top(self):
@@ -380,11 +398,6 @@ class App(tk.Tk):
     def on_band(self):
         self.D.set_band(self.band_cb.current())
         self.sel = None
-        self.refresh_all()
-
-    def on_arm(self):
-        self.D.apply_arm_width(float(self.arm_cb.get().split()[0]))
-        self.D.calib_rep()
         self.refresh_all()
 
     def on_jsrc(self):
@@ -666,8 +679,13 @@ class App(tk.Tk):
         pts = [x - 12, y - 16, x + 12, y, x - 12, y + 16] if right else [x + 12, y - 16, x - 12, y, x + 12, y + 16]
         tg = "ant_" + key
         cv.create_polygon(pts, fill="#eceff4", outline="#667", tags=tg)
-        cv.create_text(x - 24 if not right else x - 40, y - (66 if not right else 30), anchor="w", font=self.f_small, tags=tg,
-                       text=f"{label} · {self.D.P[key]:g} dBi")
+        # RX etiketi: iki satır, antenin üstünde ve solda ("Ortak giriş" yazısı ve sinyal çizgisiyle çakışmasın)
+        if right:
+            cv.create_text(x - 40, y - 36, anchor="w", font=self.f_small, tags=tg, justify="left",
+                           text=f"{label}\n{self.D.P[key]:g} dBi")
+        else:
+            cv.create_text(2, y - 36, anchor="w", font=self.f_small, tags=tg, justify="left",
+                           text=f"{label}\n{self.D.P[key]:g} dBi")
         cv.tag_bind(tg, "<Button-1>", lambda e, k=key: self.edit_ant(k))
 
     def edit_ant(self, k):
@@ -787,7 +805,7 @@ class App(tk.Tk):
         wmax = BW - 20
         lines = [(f"LO: {R.cur:.2f} GHz ({L['side']})", self.f_bold, "#000"),
                  (f"IF: {R.ifa:.2f} GHz · P: {L['pw']:g} dBm", self.f_small, "#000"),
-                 (f"aralık {R.lo:.1f}–{R.hi:.1f}" + ("" if R.ok else "  ⚠"), self.f_small, "#c0392b" if not R.ok else "#556")]
+                 (f"aralık {R.lo:.2f}–{R.hi:.2f}" + ("" if R.ok else "  ⚠"), self.f_small, "#c0392b" if not R.ok else "#556")]
         for j, (t, f, c) in enumerate(lines):
             cv.create_text(x + BW / 2, ly + 11 + j * 16, text=self._fit(t, f, wmax), font=f, fill=c, tags=tg)
         cv.tag_bind(tg, "<Button-1>", lambda e, i=idx: self.select(i + ("lo",)))
@@ -815,13 +833,13 @@ class App(tk.Tk):
 
     def close_side(self):
         self.sel = None
-        if str(self.edit) in self.mid.panes():
-            self.mid.forget(self.edit)
+        if str(self.edit_lf) in self.mid.panes():
+            self.mid.forget(self.edit_lf)
         self.draw()
 
     def select(self, sel):
-        if str(self.edit) not in self.mid.panes():
-            self.mid.add(self.edit, weight=0)
+        if str(self.edit_lf) not in self.mid.panes():
+            self.mid.add(self.edit_lf, weight=0)
         self.sel = sel
         self.draw()
         self.build_editor()
@@ -857,13 +875,19 @@ class App(tk.Tk):
         self._field("en", "Devrede", "bool", b, None)
         for spec in FIELDS.get(b.type, []):
             self._field(spec[0], spec[1], spec[2] if len(spec) > 2 else "num", b, spec[3] if len(spec) > 3 else None)
+        if b.type in E.PASS_P1 and b.get("p1") is not None:
+            self._field("p1", "IP1dB (dBm, girişte)", "num", b, None)
+        note = PASSIVE_NOTE.get("semi" if (b.type in E.PASS_P1 and b.get("p1") is not None)
+                                else b.type if b.type in ("loss", "filter", "manifold", "cplout") else "")
+        if note:
+            ttk.Label(self.edit, text=note, wraplength=380, foreground="#8a5a00").pack(anchor="w", pady=2)
         if b.type == "cplout":
             self._cpl_form()
         if b.type == "manifold" and not b.auto:
             ttk.Label(self.edit, text="Açık kollar:").pack(anchor="w")
             fr = ttk.Frame(self.edit)
             fr.pack(anchor="w")
-            for i, a in enumerate(D.arms):
+            for i, a in enumerate(D.arms_of(b)):
                 v = tk.BooleanVar(value=bool(b.arms[i]))
                 self.vars[("arm", i)] = v
                 ttk.Checkbutton(fr, text=f"{a[0]:g}", variable=v).grid(row=i // 6, column=i % 6)
@@ -873,6 +897,7 @@ class App(tk.Tk):
         info.pack(fill="both", expand=True, pady=4)
         info.insert("1.0", self.block_info(b))
         info.configure(state="disabled")
+        self._ecv.yview_moveto(0)
 
     def _field(self, key, lbl, kind, b, opts):
         fr = ttk.Frame(self.edit)
@@ -885,7 +910,7 @@ class App(tk.Tk):
             ttk.Label(fr, text=lbl, width=21).pack(side="left")
             if kind == "choice":
                 v = tk.StringVar(value=str(cur))
-                ttk.Combobox(fr, textvariable=v, values=[str(o) for o in opts], state="readonly", width=12).pack(side="left")
+                ttk.Combobox(fr, textvariable=v, values=[str(o) for o in opts], state="readonly", width=max(12, max(len(str(o)) for o in opts))).pack(side="left")
             else:
                 if kind == "list":
                     cur = ",".join(f"{x:g}" for x in cur)
@@ -899,11 +924,17 @@ class App(tk.Tk):
 
     @staticmethod
     def _get(b, key):
+        if key == "fc":
+            return (b.f1 + b.f2) / 2
+        if key == "fbw":
+            return b.f2 - b.f1
         return b["lo"][key[3:]] if key.startswith("lo.") else b.get(key)
 
     @staticmethod
     def _set(b, key, val):
-        if key.startswith("lo."):
+        if key in ("fc", "fbw"):
+            b.setdefault("_fcw", {})[key] = val
+        elif key.startswith("lo."):
             b["lo"][key[3:]] = val
         else:
             b[key] = val
@@ -913,6 +944,7 @@ class App(tk.Tk):
         if b is None:
             return
         n = len(self.D.arms)
+        old_arm = b.get("armsel")
         try:
             for k, v in self.vars.items():
                 if k[0] == "arm":
@@ -935,8 +967,14 @@ class App(tk.Tk):
         except ValueError as e:
             messagebox.showerror("Hata", f"Geçersiz değer: {e}")
             return
+        fcw = b.pop("_fcw", None)  # filtre: merkez + BW -> f1/f2
+        if fcw and b.type == "filter":
+            b["f1"], b["f2"] = round(fcw["fc"] - fcw["fbw"] / 2, 4), round(fcw["fc"] + fcw["fbw"] / 2, 4)
         if b.type in ("adc", "drfm"):
             adc_sync(b)
+        if b.type == "manifold" and b.get("armsel") != old_arm:  # kol düzeni değişti: kol seçimleri ve izolasyon sapmaları sıfırlanır
+            self.D.reset_arms()
+            self.D.calib_rep()
         self.refresh_all()
 
     def _cpl_form(self):
@@ -988,7 +1026,7 @@ class App(tk.Tk):
         show()
         info.pack(anchor="w")
         ttk.Label(fr, text="Biri yazılınca diğeri otomatik hesaplanır.\n"
-                           "Hangi bloğun hangi çıkışı kullandığı blokta 'Bu blok hangi çıkış' ile seçilir.",
+                           "İki çıkış da kendi zincirinde hesaba girer.",
                   foreground="#667").pack(anchor="w")
 
     def _insert_bar(self):
@@ -1085,9 +1123,10 @@ class App(tk.Tk):
                        f"Kazanç (bu frekansta): {fmt(r.g)} dB\n"
                        f"ΣG: {fmt(r.Gc)} dB · ΣNF: {fmt(r.NFc, 2)} dB\nIIP3 / IP1dB (in, bu blok, antenden önce): {fmt(r.iip3r - D.P['grx'])} / {fmt(r.ip1r - D.P['grx'])} dBm\nZincir toplamı bu bloğa kadar (antenden önce): ΣIIP3 {fmt(r.I3c - D.P['grx'])} · ΣIIP2 {fmt(r.I2c - D.P['grx'])} · ΣIP1dB {fmt(r.P1c - D.P['grx'])} dBm\n"
                        f"Geçen sinyal: giriş {fmt(A.t0.pin[ci])} → çıkış {fmt(A.t0.pout[ci])} dBm")
-        if ci >= 0 and b.type in ("amp", "mixer", "adc", "drfm"):
+        if ci >= 0 and E.has_p1(b):
             bc = A.chain[ci]
-            ipb, opb = E.ip1(bc), E.op1(bc)
+            ipb = E.ip1(bc)
+            opb = ipb + r.g - 1 if b.type in E.PASS_P1 else E.op1(bc)
             out.append(f"\nBu bloğun sıkışması:\n  IP1dB (blok girişi): {fmt(ipb)} dBm · OP1dB (blok çıkışı): {fmt(opb)} dBm\n"
                        f"  Girişe taşınmış (anten portu): {fmt(ipb - r.Gprev)} dBm\n"
                        f"  Antenden önce: {fmt(ipb - r.Gprev - D.P['grx'])} dBm  ← sinyal bundan güçlüyse bu blok sıkışır")

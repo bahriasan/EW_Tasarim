@@ -87,9 +87,23 @@ mx = next(b for b in app.D.dr if b.type == "mixer")
 mx["lo"]["pw"] = 10  # LO sürücü yetersiz -> ceza 3 dB
 app.refresh_all()
 ln = G.block_lines(app.D, mx)
-assert ln[0].endswith("⚠LO") and "IIP3: 12.0" in ln[-1] and "OP1dB: 7.0" in ln[2], ln
+assert ln[0].endswith("⚠LO") and "IIP3: 12.0" in ln[-1] and "IP1dB: 16.5" in ln[2], ln
 mx["lo"]["pw"] = 13
 app.refresh_all()
 assert "⚠LO" not in G.block_lines(app.D, mx)[0] and "IIP3: 15.0" in G.block_lines(app.D, mx)[-1]
 print("BOX OK")
+# IF filtresi: merkez + BW alanları f1/f2'ye çevrilir, anlık bant filtreden gelir
+iff = next(i for i, b in enumerate(app.D.dr) if b.name == "IF filter")
+app.select(("dr", iff))
+app.update()
+for (k, kind), v in app.vars.items():
+    if k == "fc":
+        v.set("2.0")
+    if k == "fbw":
+        v.set("1.5")
+app.apply_block()
+b = app.D.dr[iff]
+assert abs(b.f1 - 1.25) < 1e-6 and abs(b.f2 - 2.75) < 1e-6, (b.f1, b.f2)
+assert abs(app.D.ibw() - 1.5) < 1e-6
+print("IF OK")
 app.destroy()
