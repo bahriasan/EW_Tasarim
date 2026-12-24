@@ -22,9 +22,11 @@ def lo_of(b, P):
     return L["val"]
 
 
-def cpl_loss(D, port):
-    """Kuplörün 1. veya 2. çıkışındaki toplam kayıp (dB) = ideal bölme kaybı + ortak kayıp."""
-    return (D.cpl["s1"] if str(port) in ("1", "thru") else D.cpl["s2"]) + D.cpl["exc"]
+def cpl_loss(D, port, b=None):
+    """Kuplörün 1. veya 2. çıkışındaki toplam kayıp (dB) = ideal bölme kaybı + ortak kayıp.
+    Bloğun kendi bölme oranları (own) varsa onlar, yoksa tasarımın genel kuplör değerleri kullanılır."""
+    c = b.get("own") if b is not None and b.get("own") else D.cpl
+    return (c["s1"] if str(port) in ("1", "thru") else c["s2"]) + c["exc"]
 
 
 def cpl_other(s):
@@ -126,6 +128,11 @@ def lo_pen(b):
 
 
 def mix_eff(b):
+    if b.type == "amp" and b.en and b.get("byp"):  # LNA bypass modu: kazanç yerine bypass yolu (anahtarlar + pad)
+        c = Block(b)
+        c.update(p1n=ip1(b), g=-b.get("bl", 1.0), nf=b.get("bl", 1.0), p1=b.get("bp1", 25.0), p1ref="in",
+                 iip3=b.get("biip3", 35.0), iip2=b.get("biip2", 65.0))
+        return c
     if b.type != "mixer" or not b.en:
         return b
     pen = lo_pen(b)
@@ -147,7 +154,7 @@ def gain_at(D, b, f):
     if t in ("amp", "mixer"):
         return b.g
     if t == "cplout":
-        return -cpl_loss(D, b.port)
+        return -cpl_loss(D, b.port, b)
     if t in ("adc", "src"):
         return 0.0
     if t == "drfm":
@@ -471,14 +478,64 @@ def spur_info(D, chain, P, run, cas):
     return Block(mi=mi, b=b, LO=LO, IFc=IFc, win=win, hits=hits)
 
 
+def tap_index(chain):
+    """Detektöre bağlı kuplörün ve ondan sonraki ilk amplifikatörün (LNA) zincirdeki indeksleri."""
+    ti = next((i for i, b in enumerate(chain) if b.en and b.type == "cplout" and b.get("tap")), -1)
+    li = next((i for i in range(ti + 1, len(chain)) if chain[i].en and chain[i].type == "amp"), -1) if ti >= 0 else -1
+    return ti, li
+
+
+def auto_info(D, chain):
+    """Komparatör LNA bypass'ını kendisi seçiyorsa: LNA'lı ve bypass'lı iki zincir + eşik."""
+    ti, li = tap_index(chain)
+    det, cmp_ = D.side
+    if li < 0 or not (det.en and cmp_.en and cmp_.get("auto")):
+        return None
+    orig = next((x for x in D.common + D.dr if x.id == chain[li].id), None)
+    if orig is None:
+        return None
+    out = []
+    for v in (False, True):
+        c = Block(orig)
+        c["byp"] = v
+        k = list(chain)
+        k[li] = mix_eff(c)
+        out.append(k)
+    return Block(cn=out[0], cb=out[1], li=li, thr=cmp_.thr)
+
+
+def detector_info(D, chain, run, au):
+    """Kuplör (2. çıkış) → dedektör → komparatör: seviyeler, eşik, histerezis, marjlar ve bypass durumu."""
+    ti, li = tap_index(chain)
+    det, cmp_ = D.side
+    if li < 0 or not (det.en and cmp_.en):
+        return None
+    l = chain[li]
+    lna_in, tap_in = run.totPin[li], run.totPin[ti]
+    loss2 = cpl_loss(D, 1, chain[ti])  # dedektör kuplörün 1. çıkışında
+    off = tap_in - lna_in - loss2  # LNA girişi seviyesini dedektör girişine çevirir
+    thr, hys = cmp_.thr, cmp_.hys
+    p1 = l.get("p1n") if l.get("byp") else ip1(l)
+    return Block(ti=ti, li=li, lna_in=lna_in, det=tap_in - loss2, thr=thr, thr_det=thr + off, rel=thr - hys,
+                 rel_det=thr - hys + off, cpl=loss2, dlo=det.dlo, dhi=det.dhi, trip=lna_in > thr,
+                 byp=bool(l.get("byp")), auto=au is not None, dmarg=(thr - hys + off) - det.dlo,
+                 p1=p1, pmarg=p1 - thr, head=p1 - lna_in)
+
+
 def analyse(D, view):
     D.sync_if()
     D.P["bwi"] = D.ibw()
     P = D.P
     chain = chain_of(D, view)
+    au = auto_info(D, chain) if view == "dr" else None
+    if au:  # komparatör anlık sinyal gücüne göre LNA bypass'ını kendisi seçer
+        chain = au.cb if prods(D, au.cn, P, p_ref(D)).totPin[au.li] > au.thr else au.cn
     cas = cascade(D, chain, P)
     N = -174 + 10 * math.log10(P["B"] * 1e6) + cas.NF
     MDS = N + P["snr"]
+    if au:
+        kb = -174 + 10 * math.log10(P["B"] * 1e6) + P["snr"]
+        mds_v = {False: kb + cascade(D, au.cn, P).NF, True: kb + cascade(D, au.cb, P).NF}
     run = prods(D, chain, P, p_ref(D))
     cand = sorted([x for x in sig_list(D) if abs(x.f - P["f0"]) <= P["bwi"] / 2], key=lambda x: -x.p)
     pas = cand[0] if cand else None
@@ -492,19 +549,30 @@ def analyse(D, view):
     sfdr3 = (2 / 3) * (cas.IIP3 - N)
     sfdr2 = 0.5 * (cas.IIP2 - N)
     sweep = []
-    pLim = pCmp = pGh = None
+    pLim = pCmp = pGh = pByp = None
     gh_name = ""
     cmp_name = ""
     for x in range(-90, 21):
-        r = prods(D, chain, P, x)
+        ch, mds0 = chain, MDS
+        if au:
+            r = prods(D, au.cn, P, x)
+            if r.totPin[au.li] > au.thr:
+                ch, mds0 = au.cb, mds_v[True]
+                r = prods(D, ch, P, x)
+                if pByp is None:
+                    pByp = x
+            else:
+                ch, mds0 = au.cn, mds_v[False]
+        else:
+            r = prods(D, chain, P, x)
         lim = any(any(t.lim) for t in r.T)
         cmp_ = any(h is not None and h < 0 for h in r.heads)
-        m = MDS + r.extra
+        m = mds0 + r.extra
         if lim and pLim is None:
             pLim = x
         if cmp_ and pCmp is None:
             pCmp = x
-            cmp_name = ", ".join(chain[i].name for i, h in enumerate(r.heads) if h is not None and h < 0)
+            cmp_name = ", ".join(ch[i].name for i, h in enumerate(r.heads) if h is not None and h < 0)
         bad = [q for q in r.list if q.inband and q.ref > m]
         if bad and pGh is None:
             pGh = x
@@ -513,6 +581,7 @@ def analyse(D, view):
         im3 = max([z.ref for z in r.list if z.kind == "im3"], default=-INF)
         sweep.append(Block(x=x, hd2=g("hd2"), hd3=g("hd3"), im3=im3, im2=g("im2"), m=m))
     spur = spur_info(D, chain, P, run, cas)
+    det = detector_info(D, chain, run, au) if view == "dr" else None
     adc = None
     ai = next((i for i, b in enumerate(chain) if b.en and b.type in ("adc", "drfm")), -1)
     if ai >= 0:
@@ -533,7 +602,7 @@ def analyse(D, view):
                     nyq=int(row.f // (b.fs / 2)) + 1, level=run.totPin[ai], head=run.heads[ai], fold=row.fold)
     return Block(view=view, chain=chain, cas=cas, N=N, MDS=MDS, MDSeff=MDS + run.extra, run=run, t0=t0,
                  passName=pass_name, sfdr3=sfdr3, sfdr2=sfdr2, sweep=sweep, pLim=pLim, pCmp=pCmp, pGh=pGh,
-                 ghName=gh_name, cmpName=cmp_name, spur=spur, adc=adc, DR=(pCmp - 1 - MDS) if pCmp is not None else None)
+                 ghName=gh_name, cmpName=cmp_name, spur=spur, det=det, pByp=pByp, adc=adc, DR=(pCmp - 1 - MDS) if pCmp is not None else None)
 
 
 # ---------------------------------------------------------------- repeater döngüsü / DRFM / NO

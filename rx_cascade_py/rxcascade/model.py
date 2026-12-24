@@ -55,8 +55,10 @@ PRESETS = {
     "Noise oscillator (NO)": P(type="src", pout=0, bn=2000, iip3=60, iip2=90),
     "Switched pad (bypass)": P(type="atten", il=1.0, att=2, on=False, p1=25, iip3=35, iip2=65),
     "Digital step attenuator (DSA)": P(type="dsa", il=1.0, set=0.0, rng=31.5, step=0.5, p1=25, iip3=35, iip2=65),
+    "Detector": P(type="det", dlo=-50, dhi=0),
+    "Comparator": P(type="cmp", thr=-6, hys=2, auto=True),
     "Limiter": P(type="limiter", il=0.8, leak=12, p1=20, iip3=30, iip2=50),
-    "LNA": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15),
+    "LNA": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15, bypath=True, byp=False, bl=1.0, bp1=25, biip3=35, biip2=65),
     "Amplifier": P(type="amp", g=25, nf=6, p1=15, iip3=0, iip2=20),
     "IF amplifier": P(type="amp", g=25, nf=4, p1=27, iip3=27, iip2=45),
     "Mixer (tunable LO)": P(type="mixer", g=-7, nf=7.5, p1=18, p1ref="in", iip3=15, iip2=35, lop=13,
@@ -96,7 +98,7 @@ CPL_BASE = (-10 * math.log10(1 - 10 ** (-6 / 10)), 6.0)  # 1.26 / 6.0 dB
 CPL_EXC = 0.7
 
 TYPELABEL = dict(fft="digital", cplout="coupler", drfm="DRFM", src="source", adc="ADC", loss="passive",
-                 filter="filter", manifold="filter bank", atten="switched pad", dsa="step attenuator",
+                 filter="filter", manifold="filter bank", atten="switched pad", dsa="step attenuator", det="detector", cmp="comparator",
                  limiter="limiter", amp="active", mixer="mixer")
 
 
@@ -111,6 +113,9 @@ def blk_defaults(b):
         b["p1ref"] = "out"  # P1dB referansı: out = OP1dB (çıkış), in = IP1dB (giriş)
     if b.type == "amp" and b.get("riso") is None:
         b["riso"] = 20
+    if b.type == "amp" and b.get("bypath"):  # LNA bypass yolu (iki SPDT)
+        for k, v in (("byp", False), ("bl", 1.0), ("bp1", 25), ("biip3", 35), ("biip2", 65)):
+            b.setdefault(k, v)
     if b.type == "mixer":
         b.setdefault("lkRF", 25)
         b.setdefault("lkIF", 20)
@@ -133,6 +138,7 @@ class Design:
             self.mk("Coupler", port=1),
             self.mk("Switched pad (bypass)", name="Switched pad"),
             self.mk("Filter bank"),
+            self.mk("Coupler", port=2, tap=True, own=dict(exc=CPL_EXC, s1=10.0, s2=0.46)),  # 1. çıkış → dedektör (10 dB), 2. çıkış → LNA
             self.mk("LNA"),
             self.mk("Digital step attenuator (DSA)", name="DSA"),  # ADC koruması (AGC)
             self.mk("Mixer (tunable LO)"),
@@ -142,6 +148,7 @@ class Design:
             self.mk("ADC", probe=dict(sig=True, noise=True, snr=False)),  # ölçücü (sink): ADC çıkışı
             self.mk("Digital channelizer (FFT)", name="FFT channelizer (FPGA)"),
         ]
+        self.side = [self.mk("Detector"), self.mk("Comparator")]  # kuplörün 2. çıkışındaki yan kol (zincir dışı)
         self.jam = self.jam_template("rep")
         self.iso = dict(m=[[80, 85, 90], [85, 80, 90], [90, 90, 85]], off=[0] * len(self.arms),
                         rx=0, tx=0, drift=3, ripple=2, req=10, pr=-50, gate=0)
@@ -311,7 +318,7 @@ class Design:
     # --- kayıt
     def to_json(self):
         return json.dumps(dict(P=self.P, sigs=self.sigs, cpl=self.cpl, band=self.band, common=self.common,
-                               dr=self.dr, jam=self.jam, jstore=self.jstore, iso=self.iso, uid=self.uid), indent=1)
+                               dr=self.dr, jam=self.jam, side=self.side, jstore=self.jstore, iso=self.iso, uid=self.uid), indent=1)
 
     @classmethod
     def from_json(cls, s):
@@ -330,6 +337,8 @@ class Design:
             return None if arr is None else [cls._migrate(Block(x)) for x in arr]
         D.common, D.dr, D.jam = conv(d["common"]), conv(d["dr"]), conv(d["jam"])
         D.jstore = {k: conv(v) for k, v in d["jstore"].items()}
+        if d.get("side"):
+            D.side = conv(d["side"])
         aw = D.P.pop("armW", None)  # eski kayıt: tasarım düzeyi kol genişliği -> bloğun kendi ayarı
         for b in D.all_blocks():
             if b.type == "manifold":

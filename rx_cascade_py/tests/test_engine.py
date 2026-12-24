@@ -38,6 +38,38 @@ def test_switched_attenuator_paths():
     assert g is not None and g.d1 > 0
 
 
+def test_lna_detector_and_bypass():
+    D = Design()
+    cp = next(b for b in D.dr[1:] if b.type == "cplout")
+    lna = next(b for b in D.dr if b.name == "LNA")
+    assert cp.get("tap") and lna.get("bypath")
+    approx(E.cpl_loss(D, 1, cp), 10.7)  # 1. çıkış: dedektör
+    approx(E.cpl_loss(D, 2, cp), 1.16)  # 2. çıkış: LNA'ya devam eden ana yol
+    approx(E.cpl_loss(D, 1), D.cpl["s1"] + D.cpl["exc"])  # genel kuplör ayrı kalır
+    A = E.analyse(D, "dr")
+    d = A.det
+    assert d is not None and d.thr == -6 and d.dlo == -50 and d.auto
+    approx(d.thr_det, -6 + 1.16 - 10.7)
+    approx(d.rel, -8.0)
+    approx(d.p1, -4.0)
+    approx(d.pmarg, 2.0)
+    assert not d.trip and not d.byp and A.pByp is not None
+    nf0 = A.cas.NF
+    D.sigs[0]["p"] = -3.0  # LNA girişi eşiğin üstüne çıkar -> komparatör bypass'ı kendisi seçer
+    A2 = E.analyse(D, "dr")
+    assert A2.det.trip and A2.det.byp and A2.cas.NF > nf0 + 10
+    assert A2.pByp is not None and -6 <= A2.pByp - D.P["grx"] <= -3
+    D.side[1]["auto"] = False  # otomatik kapalı: elle bypass
+    D.sigs[0]["p"] = -70.0
+    lna["byp"] = True
+    A3 = E.analyse(D, "dr")
+    assert A3.det.byp and not A3.det.auto
+    approx(E.mix_eff(lna).g, -1.0)
+    approx(E.mix_eff(lna).nf, 1.0)
+    D2 = Design.from_json(D.to_json())  # kayıt: yan kol ve kuplör oranları korunur
+    assert D2.side[1]["thr"] == -6 and next(b for b in D2.dr if b.get("tap")).own["s1"] == 10.0
+
+
 def test_dsa():
     """Dijital step attenuator: kayıp = 0 dB durumu kaybı + ayar (adıma yuvarlanır, aralıkla sınırlanır)."""
     import json
@@ -65,12 +97,12 @@ def test_dsa():
 def test_dr_defaults():
     D = Design()
     A = E.analyse(D, "dr")
-    approx(A.cas.NF, 11.23)  # AGC attenuator (kapalı, 1 dB ekleme kaybı) dahil; IF merkezi 2,25 GHz (jitter 2 GHz'e göre biraz yüksek)
-    approx(A.cas.G, 26.7)
+    approx(A.cas.NF, 12.38)  # AGC attenuator (kapalı, 1 dB ekleme kaybı) dahil; IF merkezi 2,25 GHz (jitter 2 GHz'e göre biraz yüksek)
+    approx(A.cas.G, 25.58)
     approx(D.P["B"], 8.789, 0.001)
-    approx(A.MDS, -83.33)
-    approx(A.cas.IIP3, 1.33, 0.1)
-    approx(A.t0.end, -37.3)  # -70 dBm antenden önce + 6 dBi RX anten
+    approx(A.MDS, -82.18)
+    approx(A.cas.IIP3, 2.5, 0.1)
+    approx(A.t0.end, -38.42)  # -70 dBm antenden önce + 6 dBi RX anten
     approx(A.MDS + A.cas.G, -56.59)
 
 
@@ -155,7 +187,7 @@ def test_noise_folding():
     nf_off, fo_off = _fold(aaf=False)
     assert fo_off.pen > 3 and nf_off > nf_aaf + 0.3  # IF filtresi (40 dB) tek başına büyük kısmını tutar
     nf_nofold, _ = _fold(aaf=False, fold=False)
-    approx(nf_nofold, 11.03)
+    approx(nf_nofold, 12.19)
     # analog BW <= fs/2 ise katlanma yok
     assert _fold(aaf=False, bw=1.5)[1].pen == 0
     # daha zayıf anti-alias filtre daha fazla katlanma verir
@@ -196,7 +228,7 @@ def test_probe():
 def test_generic_blocks():
     import json
     D = Design()
-    assert [b.name for b in D.dr[:5]] == ["Coupler", "Switched pad", "Filter bank", "LNA", "DSA"]
+    assert [b.name for b in D.dr[:6]] == ["Coupler", "Switched pad", "Filter bank", "Coupler", "LNA", "DSA"]
     assert [b.name for b in D.jam[:4]] == ["Coupler", "Filter bank", "LNA", "Switched pad"]
     approx(D.cpl["s1"], 1.26, 0.01)
     approx(D.cpl["s2"], 6.0)

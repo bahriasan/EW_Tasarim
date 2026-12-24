@@ -16,7 +16,7 @@ from .model import ANT, ARM_OPTS, BAND_NAMES, NFFT, PRESETS, TYPELABEL, WINS, De
 BW, BH, GAP, X0 = 156, 110, 50, 70
 ROW_DR, ROW_JAM = 34, 370
 FILL = dict(amp="#e3efe6", mixer="#fbe9cf", loss="#eceff4", filter="#e3ecf8", manifold="#e3ecf8", limiter="#efe2f4",
-            adc="#fdf0c8", drfm="#fdf0c8", fft="#dff0e6", src="#fbe3e3", atten="#eceff4", dsa="#eceff4", cplout="#eceff4")
+            adc="#fdf0c8", drfm="#fdf0c8", fft="#dff0e6", src="#fbe3e3", atten="#eceff4", dsa="#eceff4", cplout="#eceff4", det="#e7f0f7", cmp="#e7f0f7")
 
 FIELDS = {
     "loss": [("il", "Kayıp (dB)"), ("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
@@ -41,9 +41,14 @@ FIELDS = {
               ("iip3", "IIP3 (anahtarlar)"), ("iip2", "IIP2 (anahtarlar)")],
     "dsa": [("il", "0 dB durumu kaybı (dB)"), ("set", "Ayar (dB)"), ("rng", "Aralık max (dB)"), ("step", "Adım (dB)"),
             ("iip3", "IIP3"), ("iip2", "IIP2")],
+    "det": [("dlo", "Ölçüm alt sınırı (dBm)"), ("dhi", "Ölçüm üst sınırı (dBm)")],
+    "cmp": [("thr", "Eşik: LNA girişi (dBm)"), ("hys", "Histerezis (dB)"),
+            ("auto", "Otomatik: eşik aşılınca LNA'yı bypass'a al", "bool")],
     "limiter": [("il", "Kayıp (dB)"), ("leak", "Sızıntı (dBm)"), ("iip3", "IIP3"), ("iip2", "IIP2")],
     "amp": [("g", "Kazanç (dB)"), ("nf", "NF (dB)"), ("p1", "P1dB (dBm)"), ("p1ref", "P1dB referansı (out=çıkış, in=giriş)", "choice", ["out", "in"]),
-            ("iip3", "IIP3"), ("iip2", "IIP2"), ("riso", "Ters izolasyon (dB)")],
+            ("iip3", "IIP3"), ("iip2", "IIP2"), ("riso", "Ters izolasyon (dB)"),
+            ("byp", "Bypass (elle; otomatik kapalıysa)", "bool"), ("bl", "Bypass kaybı (dB)"),
+            ("biip3", "Bypass IIP3 (anahtarlar)"), ("biip2", "Bypass IIP2"), ("bp1", "Bypass IP1dB")],
     "mixer": [("g", "Dönüşüm kazancı (dB)"), ("nf", "NF (dB)"), ("p1", "P1dB"), ("p1ref", "P1dB referansı (out=çıkış, in=giriş)", "choice", ["out", "in"]),
               ("iip3", "IIP3"), ("iip2", "IIP2"), ("lop", "İstenen LO sürücü (dBm)"), ("lkRF", "LO→RF izolasyon (dB)"), ("lkIF", "LO→IF izolasyon (dB)")],
 }
@@ -82,6 +87,8 @@ def block_lines(D, b):
 
 def _block_lines(D, b):
     t = b.type
+    if t == "amp" and b.get("byp"):
+        return ["BYPASS", f"IL: {fmt(-b.g)} dB · NF: {fmt(b.nf, 2)} dB", f"IP1dB: {fmt(b.p1)} dBm"]
     if t in ("amp", "mixer"):
         out = [f"G: {fmt(b.g)} dB", f"NF: {fmt(b.nf, 2)} dB", f"{'IP1dB' if b.get('p1ref', 'out') == 'in' else 'OP1dB'}: {fmt(b.p1)} dBm"]
         if t == "mixer":
@@ -97,7 +104,12 @@ def _block_lines(D, b):
     if t == "loss":
         return [f"IL: {fmt(b.il)} dB"]
     if t == "cplout":
-        return [f"Out 1 loss: {fmt(E.cpl_loss(D, 1), 2)} dB", f"Out 2 loss: {fmt(E.cpl_loss(D, 2), 2)} dB"]
+        return [f"Out 1 loss: {fmt(E.cpl_loss(D, 1, b), 2)} dB", f"Out 2 loss: {fmt(E.cpl_loss(D, 2, b), 2)} dB"]
+    if t == "det":
+        return [f"Range: {fmt(b.dlo, 0)} … {fmt(b.dhi, 0)} dBm", "Log detector"]
+    if t == "cmp":
+        return [f"Trip: {fmt(b.thr)} dBm (LNA in)", f"Hysteresis: {fmt(b.hys)} dB",
+                "Auto bypass: " + ("on" if b.get("auto") else "off")]
     if t == "limiter":
         return [f"IL: {fmt(b.il)} dB", f"Leakage: {fmt(b.leak, 0)} dBm"]
     if t == "dsa":
@@ -501,7 +513,7 @@ class App(tk.Tk):
                x1, y1 + r, x1, y1]
         return self.cv.create_polygon(pts, smooth=True, **kw)
 
-    def _box(self, b, x, y, A, ci, idx, tg, totals=True):
+    def _box(self, b, x, y, A, ci, idx, tg, totals=True, lines=None):
         cv, D = self.cv, self.D
         selected = self.sel == idx
         fill = FILL.get(b.type, "#eee") if b.en else "#f4f4f4"
@@ -511,11 +523,16 @@ class App(tk.Tk):
         if b.type == "atten":
             self._bypass_icon(x + BW - 60, y + 7, bool(b.get("on")), tg)
             wmax = BW - 16 - 54
+        shown = b
+        if b.type == "amp" and b.get("bypath"):  # LNA: bypass yolu (komparatör seçmiş olabilir → analizdeki durum)
+            shown = A.chain[ci] if ci is not None and ci < len(A.chain) else b
+            self._lna_icon(x + BW - 60, y + 7, bool(shown.get("byp")), tg)
+            wmax = BW - 16 - 54
         cv.create_text(x + 8, y + 11, anchor="w", text=self._fit(b.name, self.f_bold, wmax), font=self.f_bold, tags=tg)
         cv.create_text(x + 8, y + 27, anchor="w", fill="#667", font=self.f_small, tags=tg,
                        text=self._fit(TYPELABEL.get(b.type, b.type) + ("" if b.en else " (off)"), self.f_small, wmax))
-        for j, ln in enumerate(block_lines(D, b)[:4]):
-            cv.create_text(x + 8, y + 46 + j * 15, anchor="w", text=self._fit(ln, self.f_small, wmax),
+        for j, ln in enumerate((lines or block_lines(D, shown))[:4]):
+            cv.create_text(x + 8, y + 46 + j * 15, anchor="w", text=self._fit(ln, self.f_small, BW - 16),
                            font=self.f_small, tags=tg)
         if ci is not None and b.get("probe"):
             self._probe_box(b, x, y, A, ci, tg)
@@ -540,6 +557,38 @@ class App(tk.Tk):
         for xx in (xl, xr):
             cv.create_line(xx, yt, xx, yb, fill="#dde1ea", tags=tg)
             cv.create_oval(xx - 3, (yb if pad else yt) - 3, xx + 3, (yb if pad else yt) + 3, fill=on, outline="", tags=tg)
+
+    def _lna_icon(self, x, y, byp, tg):
+        """İki SPDT'li LNA / bypass yolu; aktif yol kalın ve mavi."""
+        cv = self.cv
+        on, off = "#1d6fd8", "#b4bac6"
+        xl, xr, yt, yb = x + 6, x + 46, y + 4, y + 22
+        cv.create_line(xl, yt, xr, yt, fill=on if byp else off, width=3 if byp else 1, tags=tg)  # bypass
+        cv.create_line(xl, yb, x + 16, yb, fill=off if byp else on, width=1 if byp else 3, tags=tg)
+        cv.create_polygon(x + 16, yb - 6, x + 16, yb + 6, x + 34, yb, outline=off if byp else on, fill="#fff", tags=tg)
+        cv.create_line(x + 34, yb, xr, yb, fill=off if byp else on, width=1 if byp else 3, tags=tg)
+        for xx in (xl, xr):
+            cv.create_line(xx, yt, xx, yb, fill="#dde1ea", tags=tg)
+            cv.create_oval(xx - 3, (yt if byp else yb) - 3, xx + 3, (yt if byp else yb) + 3, fill=on, outline="", tags=tg)
+
+    def _draw_side(self, A, x_br, base, y):
+        """Kuplörün 2. çıkışından yukarı ayrılan yan kol: dedektör → komparatör → LNA'nın iki SPDT'si."""
+        cv, D, d = self.cv, self.D, A.det
+        ys = y - BH - 40
+        xt = x_br + (d.ti - base) * (BW + GAP)
+        xl = x_br + (d.li - base) * (BW + GAP)
+        det, cmp_ = D.side
+        self._box(det, xt, ys, A, None, ("side", 0), "b_det", totals=False)
+        self._box(cmp_, xl, ys, A, None, ("side", 1), "b_cmp", totals=False)
+        xc = xt + BW / 2
+        cv.create_line(xc, y, xc, ys + BH, arrow="last", fill="#556", width=2)
+        cv.create_text(xc + 6, y - 20, anchor="w", text=fmt(d.det), font=self.f_small, fill="#334")
+        self._arrow([xt + BW, ys + BH / 2, xl, ys + BH / 2], fmt(d.det), (xt + BW + xl) / 2, ys + BH / 2 - 10)
+        col = "#c0392b" if d.trip else "#2a7f4f"
+        xk = xl + BW / 2
+        cv.create_line(xk, ys + BH, xk, y, arrow="last", fill=col, width=2, dash=(5, 3))
+        cv.create_text(xk + 6, y - 20, anchor="w", font=self.f_small, fill=col,
+                       text=f"→ 2×SPDT: {'BYPASS' if d.byp else 'LNA'}")
 
     def _probe_box(self, b, x, y, A, ci, tg):
         """Ölçücü: bloğun çıkış hattına paralel bağlı, aşağı sarkan okuma kutusu (zincire etkisi yok).
@@ -586,6 +635,8 @@ class App(tk.Tk):
         ncom = len(D.common)
         no = D.P["jsrc"] == "no"
         Ad, Aj = self.A["dr"], self.A["jam"]
+        global ROW_DR, ROW_JAM
+        ROW_DR, ROW_JAM = (34 + BH + 40, 370 + BH + 40) if Ad.det else (34, 370)  # üstte yan kol için yer
         has_cpl = bool(D.dr) and D.dr[0].type == "cplout"
         ymid = (ROW_DR + ROW_JAM) / 2
         mid_dr, mid_jam, mid_c = ROW_DR + BH / 2, ROW_JAM + BH / 2, ymid + BH / 2
@@ -632,6 +683,8 @@ class App(tk.Tk):
         jm_blocks = D.jam[1:] if (D.jam and D.jam[0].type == "cplout") else D.jam
         j_off = (1 if (D.jam and D.jam[0].type == "cplout") else 0)
         end_d = self._branch(dr_blocks, "dr", ncom + d_off, d_off, Ad, x_br, ROW_DR)
+        if Ad.det:
+            self._draw_side(Ad, x_br, ncom + d_off, ROW_DR)
         if no:
             end_j = self._branch(D.jam, "jam", 0, 0, Aj, X0, ROW_JAM, first_arrow=True)
         else:
@@ -842,7 +895,7 @@ class App(tk.Tk):
         if sel is None:
             return None
         kind, i = sel[:2]
-        lst = {"com": self.D.common, "dr": self.D.dr, "jam": self.D.jam}[kind]
+        lst = {"com": self.D.common, "dr": self.D.dr, "jam": self.D.jam, "side": self.D.side}[kind]
         return lst[i] if 0 <= i < len(lst) else None
 
     def toggle_bottom(self):
@@ -896,6 +949,8 @@ class App(tk.Tk):
         self._field("name", "Ad", "str", b, None)
         self._field("en", "Devrede", "bool", b, None)
         for spec in FIELDS.get(b.type, []):
+            if spec[0] in ("byp", "bl", "biip3", "biip2", "bp1") and not b.get("bypath"):
+                continue  # bypass yolu yalnızca bypath'li amplifikatörde (LNA)
             self._field(spec[0], spec[1], spec[2] if len(spec) > 2 else "num", b, spec[3] if len(spec) > 3 else None)
         if b.type in E.PASS_P1 and b.get("p1") is not None:
             self._field("p1", "IP1dB (dBm, girişte)", "num", b, None)
@@ -904,7 +959,7 @@ class App(tk.Tk):
         if note:
             ttk.Label(self.edit, text=note, wraplength=380, foreground="#8a5a00").pack(anchor="w", pady=2)
         if b.type == "cplout":
-            self._cpl_form()
+            self._cpl_form(b)
         if b.type == "manifold" and not b.auto:
             ttk.Label(self.edit, text="Açık kollar:").pack(anchor="w")
             fr = ttk.Frame(self.edit)
@@ -999,16 +1054,18 @@ class App(tk.Tk):
             self.D.calib_rep()
         self.refresh_all()
 
-    def _cpl_form(self):
+    def _cpl_form(self, b=None):
         D = self.D
-        fr = ttk.LabelFrame(self.edit, text="Giriş kuplörü (tek eleman, 2 çıkış)", padding=4)
+        tgt = b["own"] if b is not None and b.get("own") else D.cpl
+        fr = ttk.LabelFrame(self.edit, text="Kuplör bölme oranları (2 çıkış)", padding=4)
         fr.pack(fill="x", pady=4)
+
         vs, busy = {}, [False]
         for k, l in (("exc", "Ortak kayıp (dB)"), ("s1", "1. çıkış bölme (dB)"), ("s2", "2. çıkış bölme (dB)")):
             r = ttk.Frame(fr)
             r.pack(fill="x")
             ttk.Label(r, text=l, width=19).pack(side="left")
-            v = tk.StringVar(value=f"{D.cpl[k]:.2f}".rstrip("0").rstrip("."))
+            v = tk.StringVar(value=f"{tgt[k]:.2f}".rstrip("0").rstrip("."))
             ttk.Entry(r, textvariable=v, width=8).pack(side="left")
             vs[k] = v
 
@@ -1035,13 +1092,13 @@ class App(tk.Tk):
         info = ttk.Label(fr, foreground="#667")
 
         def show():
-            info.config(text=f"Toplam kayıp: 1. çıkış {E.cpl_loss(D, 1):.2f} dB · 2. çıkış {E.cpl_loss(D, 2):.2f} dB")
+            info.config(text=f"Toplam kayıp: 1. çıkış {E.cpl_loss(D, 1, b):.2f} dB · 2. çıkış {E.cpl_loss(D, 2, b):.2f} dB")
 
         def ap():
             e, a = num("exc"), num("s1")
             if e is None or a is None or a <= 0.01:
                 return
-            D.cpl["exc"], D.cpl["s1"], D.cpl["s2"] = e, a, E.cpl_other(a)
+            tgt["exc"], tgt["s1"], tgt["s2"] = e, a, E.cpl_other(a)
             self.refresh_all()
 
         ttk.Button(fr, text="Kuplörü uygula", command=ap).pack(anchor="w")
@@ -1074,7 +1131,7 @@ class App(tk.Tk):
         ttk.Button(r, text="Sil", command=self.delete).pack(side="left", padx=4)
 
     def _list_of(self):
-        if self.sel is None or len(self.sel) == 3:
+        if self.sel is None or len(self.sel) == 3 or self.sel[0] == "side":
             return None
         return {"com": self.D.common, "dr": self.D.dr, "jam": self.D.jam}[self.sel[0]]
 
@@ -1089,7 +1146,16 @@ class App(tk.Tk):
     def add_block(self, preset):
         lst = self._list_of()
         sb = self.block_of(self.sel) if self.sel is not None and len(self.sel) == 2 else None
-        if sb is not None and sb.type == "cplout" and self.out_var.get() == self.OUTS[1]:
+        if sb is not None and sb.type == "cplout" and sb.get("own") and self.out_var.get() == self.OUTS[0]:
+            if preset in ("Detector", "Comparator"):  # 1. çıkış: dedektör → komparatör yan kolu bağlanır
+                for x in self.D.dr + self.D.jam:
+                    x.pop("tap", None)
+                sb["tap"] = True
+                self.refresh_all()
+            else:
+                messagebox.showinfo("Kuplör", "Bu kuplörün 1. çıkışına yalnızca Detector bağlanır; diğer elemanlar 2. çıkışa eklenir.")
+            return
+        if sb is not None and sb.type == "cplout" and not sb.get("own") and self.out_var.get() == self.OUTS[1]:
             kind, lst = "jam", self.D.jam  # 2. çıkış: jammer kolunun başına (kuplör bloğundan sonra) ekle
             i = 0 if self.D.jam and self.D.jam[0].type == "cplout" else -1
         elif lst is None:
@@ -1097,7 +1163,10 @@ class App(tk.Tk):
             lst = self.D.dr
         else:
             kind, i = self.sel
-        lst.insert(i + 1, self.D.mk(preset))
+        nb = self.D.mk(preset)
+        if nb.type == "cplout":  # sonradan eklenen kuplör kendi bölme oranlarına sahip (giriş kuplörü ortak kalır)
+            nb["own"], nb["port"] = dict(self.D.cpl), 2
+        lst.insert(i + 1, nb)
         self.sel = (kind, i + 1)
         self.refresh_all()
 
@@ -1113,6 +1182,12 @@ class App(tk.Tk):
             self.refresh_all()
 
     def delete(self):
+        if self.sel is not None and self.sel[0] == "side":  # yan kolu kopar (kuplörün 1. çıkışı boşta kalır)
+            for x in self.D.dr + self.D.jam:
+                x.pop("tap", None)
+            self.sel = None
+            self.refresh_all()
+            return
         lst = self._list_of()
         if lst is None:
             return
@@ -1136,7 +1211,7 @@ class App(tk.Tk):
     def block_info(self, b):
         D = self.D
         kind = self.sel[0]
-        A = self.A["dr"] if (kind == "dr" or (kind == "com" and self.view.get() == "dr")) else self.A["jam"]
+        A = self.A["dr"] if (kind in ("dr", "side") or (kind == "com" and self.view.get() == "dr")) else self.A["jam"]
         ci = next((i for i, x in enumerate(A.chain) if x.id == b.id), -1)
         out = []
         if ci >= 0:
@@ -1152,6 +1227,14 @@ class App(tk.Tk):
             out.append(f"\nBu bloğun sıkışması:\n  IP1dB (blok girişi): {fmt(ipb)} dBm · OP1dB (blok çıkışı): {fmt(opb)} dBm\n"
                        f"  Girişe taşınmış (anten portu): {fmt(ipb - r.Gprev)} dBm\n"
                        f"  Antenden önce: {fmt(ipb - r.Gprev - D.P['grx'])} dBm  ← sinyal bundan güçlüyse bu blok sıkışır")
+        if b.type == "cmp" and A.det:
+            d = A.det
+            out.append(f"Komparatörün karşılaştırdığı değer (dedektör girişi): {d.thr_det:.2f} dBm\n"
+                       f"  Eşik, LNA girişi: {d.thr:g} dBm\n"
+                       f"  → kuplör girişi: {d.thr_det + d.cpl:.2f} dBm (LNA'ya kadar kayıp {d.thr_det + d.cpl - d.thr:.2f} dB)\n"
+                       f"  → dedektör girişi: {d.thr_det:.2f} dBm (kuplör 1. çıkış kaybı {d.cpl:.2f} dB)\n"
+                       f"Serbest bırakma (histerezis): LNA girişi {d.rel:g} dBm → dedektörde {d.rel_det:.2f} dBm\n"
+                       f"Şu anki dedektör seviyesi: {d.det:.2f} dBm")
         if b.type == "fft":
             i = E.fft_info(D, b)
             out.append(f"\nfs = {i['fs']:g} GSPS · bin = {i['bin']:.3f} MHz · ENBW = {i['enbw']}\n"
@@ -1279,6 +1362,20 @@ class App(tk.Tk):
         D = self.D
         s = []
         a = A.adc
+        d = A.det
+        if d:
+            s += [f"--- LNA koruma: kuplör → dedektör → komparatör ({A.view.upper()} kolu) ---",
+                  f"LNA girişi {d.lna_in:.1f} dBm · LNA IP1dB {d.p1:.1f} dBm → kafa payı {d.head:.1f} dB",
+                  f"Dedektör girişi {d.det:.1f} dBm (kuplör 2. çıkış kaybı {d.cpl:.2f} dB) · ölçüm aralığı {d.dlo:g} … {d.dhi:g} dBm",
+                  f"Komparatör eşiği {d.thr:g} dBm (dedektörde {d.thr_det:.1f}) → serbest bırakma {d.rel:g} dBm "
+                  f"(dedektörde {d.rel_det:.1f}) · eşik–P1dB marjı {d.pmarg:.1f} dB",
+                  f"Serbest bırakma noktasının dedektör alt sınırına marjı {d.dmarg:.1f} dB"
+                  + (" ⚠ dedektör aralığının kenarında" if d.dmarg < 3 else ""),
+                  f"Durum: {'EŞİK AŞILDI' if d.trip else 'eşik altı'} → LNA {'BYPASS' if d.byp else 'devrede'}"
+                  + (" (komparatör seçti)" if d.auto else " (elle)")
+                  + (" ⚠ komut ile durum uyumsuz" if (not d.auto and d.byp != d.trip) else ""),
+                  (f"Giriş seviye taramasında bypass'a geçiş: antenden önce {A.pByp - D.P["grx"]:.0f} dBm" if A.pByp is not None else ""),
+                  ""]
         if a:
             s += [f"--- ADC ({A.view.upper()} kolu) ---",
                   f"Giriş frekansı {a.fin:.2f} GHz · Nyquist bölgesi {a.nyq}",
