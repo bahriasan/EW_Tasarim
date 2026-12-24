@@ -12,6 +12,18 @@ def approx(a, b, tol=0.06):
     assert abs(a - b) <= tol, f"{a} != {b}"
 
 
+def test_adc_noise_sources():
+    """Elle hesaplanan örnek: 14 bit, 3 GSPS, NSD -152 dBFS/Hz, 75 fs, fin 2,25 GHz, tam ölçek sinyal."""
+    from rxcascade.model import Block
+    b = Block(fs=3, n=14, nsd=-152, jit=75)
+    a = E.adc_noise(b, 2.25)
+    approx(a.th, -60.24)
+    approx(a.qu, -86.04)
+    approx(a.jt, -59.49)
+    approx(a.tot, -56.84)
+    approx(a.tot - 10 * math.log10(1.5e9 / 8.789e6), -79.16)  # 8,789 MHz bantta
+
+
 def test_dr_defaults():
     D = Design()
     A = E.analyse(D, "dr")

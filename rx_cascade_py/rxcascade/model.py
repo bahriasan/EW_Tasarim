@@ -49,8 +49,8 @@ PRESETS = {
     "IF filter": P(type="filter", il=2.0, f1=1.75, f2=2.75, rej=50, iip3=50, iip2=80),
     "Filter bank": P(type="manifold", il=2.0, rej=40, auto=True, armsel=DEFAULT_ARM, iip3=35, iip2=65),
     "Digital channelizer (FFT)": P(type="fft", N=512, win="hann", iip3=99, iip2=99),
-    "ADC": P(type="adc", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True),
-    "DRFM core (ADC→memory→DAC)": P(type="drfm", fs=3, n=12, snr=58, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True,
+    "ADC": P(type="adc", fs=3, n=12, nsd=-150, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True),
+    "DRFM core (ADC→memory→DAC)": P(type="drfm", fs=3, n=12, nsd=-150, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True,
                                          mode="max", gain=30, dac=8, lat=50),
     "Noise oscillator (NO)": P(type="src", pout=0, bn=2000, iip3=60, iip2=90),
     "Attenuator": P(type="atten", il=1.0, att=2, on=False, p1=25, iip3=35, iip2=65),
@@ -349,6 +349,9 @@ class Design:
         if b.type == "atten":
             b.pop("perarm", None)
             b.pop("attl", None)
+        if b.type in ("adc", "drfm") and "snr" in b:  # eski kayıt: SNR (dB) -> eşdeğer NSD (kuantalama dahil sayılır)
+            fs = b.get("fs", 3)
+            b["nsd"] = round(-b.pop("snr") - 10 * math.log10(fs * 1e9 / 2), 2)
         if b.type == "cplout":
             b["port"] = {"thru": 1, "cpl": 2}.get(b.get("port"), b.get("port"))
         pk = PK_RENAME.get(b.get("pk"), b.get("pk"))

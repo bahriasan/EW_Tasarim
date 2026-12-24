@@ -28,10 +28,10 @@ FIELDS = {
                  ("auto", "Otomatik (f_DR'a göre)", "bool"),
                  ("iip3", "IIP3"), ("iip2", "IIP2")],
     "fft": [("N", "FFT noktası", "choice", NFFT), ("win", "Pencere", "choice", list(WINS))],
-    "adc": [("fs", "fs (GSPS)"), ("n", "Bit"), ("snr", "SNR (dB)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
+    "adc": [("fs", "fs (GSPS)"), ("n", "Bit"), ("nsd", "Termal NSD (dBFS/Hz)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
             ("hd", "HD (dBc)"), ("fixed", "Sabit spur (dBc)"),
             ("bw", "Analog giriş BW (GHz, -3 dB)"), ("fold", "Gürültü katlanması hesabı", "bool")],
-    "drfm": [("fs", "fs (GSPS)"), ("n", "Bit"), ("snr", "SNR (dB)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
+    "drfm": [("fs", "fs (GSPS)"), ("n", "Bit"), ("nsd", "Termal NSD (dBFS/Hz)"), ("jit", "Jitter (fs)"), ("pfs", "Tam ölçek (dBm)"),
              ("hd", "HD (dBc)"), ("fixed", "Sabit spur (dBc)"), ("bw", "Analog giriş BW (GHz, -3 dB)"),
              ("fold", "Gürültü katlanması hesabı", "bool"), ("mode", "Mod", "choice", ["max", "lin"]),
              ("gain", "Kazanç (dB)"), ("dac", "DAC çıkışı (dBm)"), ("lat", "Gecikme (ns)")],
@@ -1260,7 +1260,9 @@ class App(tk.Tk):
         if a:
             s += [f"--- ADC ({A.view.upper()} kolu) ---",
                   f"Giriş frekansı {a.fin:.2f} GHz · Nyquist bölgesi {a.nyq}",
-                  f"SNR_jitter {a.sjit:.1f} dB · SNR_toplam {a.stot:.1f} dB · ENOB {a.enob:.2f} bit",
+                  f"Gürültü kaynakları (Nyquist bandı, sinyal tam ölçek): termal {a.an.th:.1f} · kuantalama {a.an.qu:.1f} · "
+                  f"jitter {a.an.jt:.1f} dBFS (SNR_j {a.sjit:.1f} dB)",
+                  f"Toplam {a.an.tot:.1f} dBFS → SNR {a.stot:.1f} dBFS · ENOB {a.enob:.2f} bit",
                   f"Zincirin ADC girişindeki gürültüsü {a.nChain:.2f} dBm (katlanan dahil) vs ADC gürültüsü {a.nB:.2f} dBm → marj {a.margin:.2f} dB"
                   f" ({'zincir baskın' if a.margin > 0 else 'ADC baskın'})",
                   f"ADC'nin NF'e katkısı +{a.dNF:.2f} dB = kendi gürültüsü +{10 * math.log10(1 + 10 ** (-a.margin / 10)):.2f} dB"

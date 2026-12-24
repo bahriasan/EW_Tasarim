@@ -32,11 +32,23 @@ def cpl_other(s):
     return -10 * math.log10(1 - 10 ** (-s / 10))
 
 
+def adc_noise(b, fin):
+    """ADC gürültüsü (Nyquist bandında, dBFS): termal (NSD) + kuantalama (bit) + jitter (fin). Sinyal tam ölçek kabul edilir.
+
+    Termal ve kuantalama sinyal seviyesinden bağımsız mutlak dBFS seviyeleridir; jitter sinyale göre dBc verilir
+    (SNR_j = -20log(2*pi*f*tj)), tam ölçek sinyalde gürültüsü = -SNR_j (dBFS).
+    """
+    nyq = 10 * math.log10(b["fs"] * 1e9 / 2)
+    th = b["nsd"] + nyq
+    qu = -(6.02 * b["n"] + 1.76)
+    sj = -20 * math.log10(2 * math.pi * fin * 1e9 * b["jit"] * 1e-15)
+    tot = 10 * math.log10(10 ** (th / 10) + 10 ** (qu / 10) + 10 ** (-sj / 10))
+    return Block(th=th, qu=qu, sj=sj, jt=-sj, tot=tot, stot=-tot, enob=(-tot - 1.76) / 6.02, nyq=nyq)
+
+
 def adc_nf(b, fin, B):
     Bz = B * 1e6
-    sj = -20 * math.log10(2 * math.pi * fin * 1e9 * b["jit"] * 1e-15)
-    st = -10 * math.log10(10 ** (-b["snr"] / 10) + 10 ** (-sj / 10))
-    nB = b["pfs"] - st - 10 * math.log10(b["fs"] * 1e9 / 2 / Bz)
+    nB = b["pfs"] + adc_noise(b, fin).tot - 10 * math.log10(b["fs"] * 1e9 / 2 / Bz)
     kTB = -174 + 10 * math.log10(Bz)
     return 10 * math.log10(1 + 10 ** ((nB - kTB) / 10))
 
@@ -501,13 +513,13 @@ def analyse(D, view):
         prev = cas.rows[ai - 1] if ai > 0 else Block(Gc=0, NFc=0)
         Bz = P["B"] * 1e6
         kTB = -174 + 10 * math.log10(Bz)
-        sjit = -20 * math.log10(2 * math.pi * row.f * 1e9 * b.jit * 1e-15)
-        stot = -10 * math.log10(10 ** (-b.snr / 10) + 10 ** (-sjit / 10))
-        nB = b.pfs - stot - 10 * math.log10(b.fs * 1e9 / 2 / Bz)
+        an = adc_noise(b, row.f)
+        sjit, stot = an.sj, an.stot
+        nB = b.pfs + an.tot - 10 * math.log10(b.fs * 1e9 / 2 / Bz)
         nChain = kTB + prev.NFc + prev.Gc
         if row.fold is not None:
             nChain += 10 * math.log10(1 + row.fold.rel)  # katlanan gürültü de zincir gürültüsüne dahil
-        adc = Block(idx=ai, b=b, fin=row.f, sjit=sjit, stot=stot, enob=(stot - 1.76) / 6.02, nB=nB, nChain=nChain,
+        adc = Block(idx=ai, b=b, fin=row.f, sjit=sjit, stot=stot, enob=an.enob, an=an, nB=nB, nChain=nChain,
                     margin=nChain - nB, dNF=cas.NF - prev.NFc, Gb=prev.Gc, fsRef=b.pfs - prev.Gc,
                     spurRef=b.pfs - b.fixed - prev.Gc, drAdc=(b.pfs - prev.Gc) - MDS,
                     nyq=int(row.f // (b.fs / 2)) + 1, level=run.totPin[ai], head=run.heads[ai], fold=row.fold)
