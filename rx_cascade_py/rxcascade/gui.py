@@ -16,7 +16,7 @@ from .model import ANT, ARM_OPTS, BAND_NAMES, NFFT, PRESETS, TYPELABEL, WINS, De
 BW, BH, GAP, X0 = 156, 110, 50, 70
 ROW_DR, ROW_JAM = 34, 370
 FILL = dict(amp="#e3efe6", mixer="#fbe9cf", loss="#eceff4", filter="#e3ecf8", manifold="#e3ecf8", limiter="#efe2f4",
-            adc="#fdf0c8", drfm="#fdf0c8", fft="#dff0e6", src="#fbe3e3", atten="#eceff4", cplout="#eceff4")
+            adc="#fdf0c8", drfm="#fdf0c8", fft="#dff0e6", src="#fbe3e3", atten="#eceff4", dsa="#eceff4", cplout="#eceff4")
 
 FIELDS = {
     "loss": [("il", "Kayıp (dB)"), ("iip3", "IIP3 (dBm)"), ("iip2", "IIP2 (dBm)")],
@@ -36,8 +36,11 @@ FIELDS = {
              ("fold", "Gürültü katlanması hesabı", "bool"), ("mode", "Mod", "choice", ["max", "lin"]),
              ("gain", "Kazanç (dB)"), ("dac", "DAC çıkışı (dBm)"), ("lat", "Gecikme (ns)")],
     "src": [("pout", "Çıkış (dBm)"), ("bn", "Bant (MHz)"), ("iip3", "IIP3"), ("iip2", "IIP2")],
-    "atten": [("il", "Ekleme kaybı (dB)"), ("att", "Adım (dB)"), ("on", "Adım açık", "bool"),
-              ("iip3", "IIP3"), ("iip2", "IIP2")],
+    "atten": [("il", "Bypass kaybı (dB)"), ("att", "Pad ek kaybı (dB)"),
+              ("on", "Pad devrede (kapalı=bypass)", "bool"),
+              ("iip3", "IIP3 (anahtarlar)"), ("iip2", "IIP2 (anahtarlar)")],
+    "dsa": [("il", "0 dB durumu kaybı (dB)"), ("set", "Ayar (dB)"), ("rng", "Aralık max (dB)"), ("step", "Adım (dB)"),
+            ("iip3", "IIP3"), ("iip2", "IIP2")],
     "limiter": [("il", "Kayıp (dB)"), ("leak", "Sızıntı (dBm)"), ("iip3", "IIP3"), ("iip2", "IIP2")],
     "amp": [("g", "Kazanç (dB)"), ("nf", "NF (dB)"), ("p1", "P1dB (dBm)"), ("p1ref", "P1dB referansı (out=çıkış, in=giriş)", "choice", ["out", "in"]),
             ("iip3", "IIP3"), ("iip2", "IIP2"), ("riso", "Ters izolasyon (dB)")],
@@ -97,8 +100,11 @@ def _block_lines(D, b):
         return [f"Out 1 loss: {fmt(E.cpl_loss(D, 1), 2)} dB", f"Out 2 loss: {fmt(E.cpl_loss(D, 2), 2)} dB"]
     if t == "limiter":
         return [f"IL: {fmt(b.il)} dB", f"Leakage: {fmt(b.leak, 0)} dBm"]
+    if t == "dsa":
+        bad = not 0 <= b.set <= b.rng
+        return [f"Set: {fmt(E.dsa_set(b))} dB (0–{fmt(b.rng)})" + (" ⚠" if bad else ""), f"IL (0 dB): {fmt(b.il)} dB"]
     if t == "atten":
-        return [f"IL: {fmt(b.il)} dB", f"Step: {fmt(b.att, 0)} dB ({'on' if b.on else 'off'})"]
+        return [f"Path: {'pad' if b.on else 'bypass'}", f"IL: {fmt(b.il)} / {fmt(b.il + b.att)} dB"]
     if t in ("adc", "drfm"):
         l = [f"{b.n} bit · {b.fs:g} GSPS", f"IP1dB (full scale): {b.pfs:g} dBm", f"Analog BW: {b.get('bw') or 0:g} GHz"]
         if t == "drfm":
@@ -502,6 +508,9 @@ class App(tk.Tk):
         self._rrect(x, y, x + BW, y + BH, fill=fill, outline="#1d6fd8" if selected else "#c3c9d6",
                     width=3 if selected else 1, tags=tg)
         wmax = BW - 16
+        if b.type == "atten":
+            self._bypass_icon(x + BW - 60, y + 7, bool(b.get("on")), tg)
+            wmax = BW - 16 - 54
         cv.create_text(x + 8, y + 11, anchor="w", text=self._fit(b.name, self.f_bold, wmax), font=self.f_bold, tags=tg)
         cv.create_text(x + 8, y + 27, anchor="w", fill="#667", font=self.f_small, tags=tg,
                        text=self._fit(TYPELABEL.get(b.type, b.type) + ("" if b.en else " (off)"), self.f_small, wmax))
@@ -518,6 +527,19 @@ class App(tk.Tk):
                                    f"IIP3 (in): {fmt(r.iip3r - ga)} dBm", f"IP1dB (in): {fmt(r.ip1r - ga)} dBm")):
                 cv.create_text(x + 2, y + BH + 12 + 14 * j, anchor="w", font=self.f_small, fill="#556", text=s)
         cv.tag_bind(tg, "<Button-1>", lambda e, idx=idx: self.select(idx))
+
+    def _bypass_icon(self, x, y, pad, tg):
+        """İki anahtarlı (SPDT) bypass + pad yolu; aktif yol kalın ve mavi."""
+        cv = self.cv
+        on, off, w = "#1d6fd8", "#b4bac6", 2
+        xl, xr, yt, yb = x + 6, x + 46, y + 4, y + 22
+        cv.create_line(xl, yt, xr, yt, fill=off if pad else on, width=1 if pad else 3, tags=tg)  # bypass
+        cv.create_line(xl, yb, x + 17, yb, fill=on if pad else off, width=3 if pad else 1, tags=tg)
+        cv.create_rectangle(x + 17, yb - 4, x + 35, yb + 4, outline=on if pad else off, fill="#fff", tags=tg)  # pad
+        cv.create_line(x + 35, yb, xr, yb, fill=on if pad else off, width=3 if pad else 1, tags=tg)
+        for xx in (xl, xr):
+            cv.create_line(xx, yt, xx, yb, fill="#dde1ea", tags=tg)
+            cv.create_oval(xx - 3, (yb if pad else yt) - 3, xx + 3, (yb if pad else yt) + 3, fill=on, outline="", tags=tg)
 
     def _probe_box(self, b, x, y, A, ci, tg):
         """Ölçücü: bloğun çıkış hattına paralel bağlı, aşağı sarkan okuma kutusu (zincire etkisi yok).
@@ -1379,7 +1401,9 @@ class App(tk.Tk):
         s = [f"Gain-step testi ({g.att.att:g} dB adım, attenuator {where})", "",
              f"Asıl sinyal düşüşü (çıkış): {g.d1:.1f} dB"]
         s += [f"{n:28s}: {d:.1f} dB" for n, d in g.rows]
-        s += ["", "Harmonik ayırt edilir (eğim ≈ 2×)" if g.ok else "Harmonik ayırt edilemez (eğim ≈ 1×)", "",
+        s += ["", ("Harmonik ayırt edilir (" + ("2. derece eğimi ≈ 2×" if g.ok2 else "")
+                   + (", " if g.ok2 and g.ok3 else "") + ("3. derece eğimi ≈ 3×" if g.ok3 else "") + ")")
+              if g.ok else "Harmonik ayırt edilemez (eğim ≈ 1×)", "",
               "Gerçek sinyal adım kadar, n. dereceden ürün n katı düşer (IM3 ve HD3: 3×, HD2 ve IM2: 2×).",
               "Attenuator ürünü üreten kattan sonra gelirse hepsi aynı kadar düşer ve test işe yaramaz."]
         self._set_text(self.t_gs, "\n".join(s))

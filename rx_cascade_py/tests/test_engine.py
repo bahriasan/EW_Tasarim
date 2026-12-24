@@ -24,6 +24,44 @@ def test_adc_noise_sources():
     approx(a.tot - 10 * math.log10(1.5e9 / 8.789e6), -79.16)  # 8,789 MHz bantta
 
 
+def test_switched_attenuator_paths():
+    """Anahtarlı attenuator: bypass kaybı il, pad yolu kaybı il+att; IIP3/IIP2/IP1dB (anahtarlar) ortak."""
+    D = Design()
+    at = next(b for b in D.dr if b.type == "atten")
+    at.update(il=1.0, att=2, on=False)
+    off = E.analyse(D, "dr")
+    at["on"] = True
+    on = E.analyse(D, "dr")
+    approx(on.cas.G - off.cas.G, -2.0)
+    assert on.cas.NF > off.cas.NF  # pad yolu NF'i yükseltir
+    g = E.gain_step(D, off)
+    assert g is not None and g.d1 > 0
+
+
+def test_dsa():
+    """Dijital step attenuator: kayıp = 0 dB durumu kaybı + ayar (adıma yuvarlanır, aralıkla sınırlanır)."""
+    import json
+    D = Design()
+    d = next(b for b in D.dr if b.type == "dsa")
+    approx(E.gain_at(D, d, 15), -1.0)  # ayar 0
+    d["set"] = 10.2
+    approx(E.gain_at(D, d, 15), -(1.0 + 10.0))  # 0,5 dB adıma yuvarlanır
+    d["set"] = 40
+    approx(E.gain_at(D, d, 15), -(1.0 + 31.5))  # aralık dışı sınırlanır
+    d["set"] = 0
+    # eski kayıt: AGC adım attenuator'ı (att=24, açık) -> DSA, ayar 24
+    o = json.loads(D.to_json())
+    for b in o["dr"]:
+        if b["type"] == "dsa":
+            b.update(type="atten", att=24, on=True, name="Attenuator", pk="Attenuator")
+            for k in ("set", "rng", "step"):
+                b.pop(k)
+    n = Design.from_json(json.dumps(o))
+    x = next(b for b in n.dr if b.type == "dsa")
+    approx(x.set, 24, 0.001)
+    assert x.name == "DSA" and x.pk == "Digital step attenuator (DSA)"
+
+
 def test_dr_defaults():
     D = Design()
     A = E.analyse(D, "dr")
@@ -158,8 +196,8 @@ def test_probe():
 def test_generic_blocks():
     import json
     D = Design()
-    assert [b.name for b in D.dr[:5]] == ["Coupler", "Attenuator", "Filter bank", "LNA", "Attenuator"]
-    assert [b.name for b in D.jam[:4]] == ["Coupler", "Filter bank", "LNA", "Attenuator"]
+    assert [b.name for b in D.dr[:5]] == ["Coupler", "Switched pad", "Filter bank", "LNA", "DSA"]
+    assert [b.name for b in D.jam[:4]] == ["Coupler", "Filter bank", "LNA", "Switched pad"]
     approx(D.cpl["s1"], 1.26, 0.01)
     approx(D.cpl["s2"], 6.0)
     approx(D.cpl["exc"], 0.7)

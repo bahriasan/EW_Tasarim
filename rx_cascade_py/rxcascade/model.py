@@ -53,7 +53,8 @@ PRESETS = {
     "DRFM core (ADC→memory→DAC)": P(type="drfm", fs=3, n=12, nsd=-150, jit=80, pfs=2, hd=70, fixed=75, bw=6.0, fold=True,
                                          mode="max", gain=30, dac=8, lat=50),
     "Noise oscillator (NO)": P(type="src", pout=0, bn=2000, iip3=60, iip2=90),
-    "Attenuator": P(type="atten", il=1.0, att=2, on=False, p1=25, iip3=35, iip2=65),
+    "Switched pad (bypass)": P(type="atten", il=1.0, att=2, on=False, p1=25, iip3=35, iip2=65),
+    "Digital step attenuator (DSA)": P(type="dsa", il=1.0, set=0.0, rng=31.5, step=0.5, p1=25, iip3=35, iip2=65),
     "Limiter": P(type="limiter", il=0.8, leak=12, p1=20, iip3=30, iip2=50),
     "LNA": P(type="amp", g=20, nf=3.5, p1=15, iip3=5, iip2=15),
     "Amplifier": P(type="amp", g=25, nf=6, p1=15, iip3=0, iip2=20),
@@ -95,7 +96,7 @@ CPL_BASE = (-10 * math.log10(1 - 10 ** (-6 / 10)), 6.0)  # 1.26 / 6.0 dB
 CPL_EXC = 0.7
 
 TYPELABEL = dict(fft="digital", cplout="coupler", drfm="DRFM", src="source", adc="ADC", loss="passive",
-                 filter="filter", manifold="filter bank", atten="attenuator",
+                 filter="filter", manifold="filter bank", atten="switched pad", dsa="step attenuator",
                  limiter="limiter", amp="active", mixer="mixer")
 
 
@@ -130,10 +131,10 @@ class Design:
         self.common = [self.mk("Antenna cable / passive loss", name="Antenna cable"), self.mk("Limiter")]
         self.dr = [
             self.mk("Coupler", port=1),
-            self.mk("Attenuator"),
+            self.mk("Switched pad (bypass)", name="Switched pad"),
             self.mk("Filter bank"),
             self.mk("LNA"),
-            self.mk("Attenuator", att=24),  # ADC koruması (AGC)
+            self.mk("Digital step attenuator (DSA)", name="DSA"),  # ADC koruması (AGC)
             self.mk("Mixer (tunable LO)"),
             self.mk("IF filter", il=1.5, rej=40),
             self.mk("IF amplifier"),
@@ -175,7 +176,7 @@ class Design:
                     mk("DRFM core (ADC→memory→DAC)"), drv, mpm, tx]
         if mode == "no":
             return [mk("Noise oscillator (NO)"), mk("Switch", name="Mode switch"), drv, mpm, tx]
-        return [k, m, l, mk("Attenuator", il=0.5, iip3=40, iip2=70),
+        return [k, m, l, mk("Switched pad (bypass)", name="Switched pad", il=0.5, iip3=40, iip2=70),
                 mk("Channel amplifier (fixed gain)", name="Channel amp."), drv, mpm, tx]
 
     # --- bant / kol geometrisi
@@ -346,9 +347,14 @@ class Design:
         """Eski kayıt biçimlerini genel elemanlara çevir."""
         if b.type == "bandatt":  # kola özel attenuator kaldırıldı: tek adımlı Attenuator
             b.type, b["att"], b["on"] = "atten", 2, False
+        if b.type == "atten" and b.get("att", 2) > 6:  # eski AGC adım attenuator'ı -> DSA (ayar = açıksa adım, değilse 0)
+            b.type, b["set"], b["rng"], b["step"] = "dsa", (b["att"] if b.get("on") else 0.0), 31.5, 0.5
+            b.pop("att"), b.pop("on", None)
         if b.type == "atten":
             b.pop("perarm", None)
             b.pop("attl", None)
+            for k in ("iip3p", "iip2p", "p1p"):  # eski ara sürüm: yol bazlı değerler kaldırıldı (anahtarlar ortak)
+                b.pop(k, None)
         if b.type in ("adc", "drfm") and "snr" in b:  # eski kayıt: SNR (dB) -> eşdeğer NSD (kuantalama dahil sayılır)
             fs = b.get("fs", 3)
             b["nsd"] = round(-b.pop("snr") - 10 * math.log10(fs * 1e9 / 2), 2)
@@ -359,4 +365,10 @@ class Design:
         # eski varsayılan adlar -> genel / İngilizce adlar (kullanıcının verdiği özel adlara dokunulmaz)
         nm = NAME_RENAME.get(b.get("name"), b.get("name"))
         b["name"] = TR_EN.get(nm, nm)
+        if b.type in ("atten", "dsa"):  # genel "Attenuator" adı -> işlevine göre ad
+            dsa = b.type == "dsa"
+            if b["pk"] == "Attenuator":
+                b["pk"] = "Digital step attenuator (DSA)" if dsa else "Switched pad (bypass)"
+            if b["name"] == "Attenuator":
+                b["name"] = "DSA" if dsa else "Switched pad"
         return b

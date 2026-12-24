@@ -100,7 +100,13 @@ def op1(b):
     return b.p1
 
 
-PASS_P1 = ("atten", "limiter", "loss")  # yarı iletkenli pasifler: P1dB opsiyonel (datasheet'te varsa girilir, girişe göre)
+PASS_P1 = ("atten", "dsa", "limiter", "loss")  # yarı iletkenli pasifler: P1dB opsiyonel (datasheet'te varsa girilir, girişe göre)
+
+
+def dsa_set(b):
+    """DSA ayarı: adıma yuvarlanır, 0..aralık ile sınırlanır."""
+    st = b.get("step") or 0.5
+    return min(max(round(b["set"] / st) * st, 0.0), b["rng"])
 
 
 def has_p1(b):
@@ -150,6 +156,8 @@ def gain_at(D, b, f):
         return -b.il
     if t == "atten":
         return -(b.il + (b.att if b.on else 0))
+    if t == "dsa":
+        return -(b.il + dsa_set(b))
     if t == "filter":
         return -(b.il + (0 if b.f1 <= f <= b.f2 else b.rej))
     if t == "manifold":
@@ -653,6 +661,10 @@ def gain_step(D, A):
     before = fa < 0 or idx < fa
     pairs = [(a, b) for a, b in zip(off.list, on.list) if math.isfinite(a.tot) and math.isfinite(b.tot)]
     hd2 = next((z for z in pairs if z[0].kind == "hd2"), None)
+    hd3 = next((z for z in pairs if z[0].kind in ("hd3", "im3")), None)
     d2 = hd2[0].tot - hd2[1].tot if hd2 else float("nan")
-    ok = math.isfinite(d2) and d2 > 1.6 * d1
-    return Block(att=att, before=before, d1=d1, rows=[(a.name, a.tot - b.tot) for a, b in pairs], ok=ok)
+    d3 = hd3[0].tot - hd3[1].tot if hd3 else float("nan")
+    ok2 = math.isfinite(d2) and d2 > 1.6 * d1  # 2. derece ~2x
+    ok3 = math.isfinite(d3) and d3 > 2.4 * d1  # 3. derece ~3x
+    ok = ok2 or ok3
+    return Block(att=att, before=before, d1=d1, rows=[(a.name, a.tot - b.tot) for a, b in pairs], ok=ok, ok2=ok2, ok3=ok3)
